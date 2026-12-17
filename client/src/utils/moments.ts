@@ -74,8 +74,8 @@ export function isAuthorCurrentUser(
   if (!m) return false;
 
   // 1. So khớp theo ID cơ sở dữ liệu (tuyệt đối chính xác)
-  if (currentUser?.id && m.userId && String(m.userId) === String(currentUser.id)) {
-    return true;
+  if (currentUser?.id && m.userId) {
+    return String(m.userId) === String(currentUser.id);
   }
 
   const clean = (s?: string) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -359,15 +359,12 @@ export function getMoments(): MomentPost[] {
   }
 }
 
-export function addMoment(moment: Omit<MomentPost, 'id' | 'timeAgo' | 'reactions'>): MomentPost {
+export async function addMoment(moment: Omit<MomentPost, 'id' | 'timeAgo' | 'reactions'>): Promise<MomentPost> {
   const moments = getMoments();
   const currentActive = getActiveTagThemeId();
   const chosenThemeId = moment.tagThemeId || currentActive;
   const nowMs = getAuthoritativeNow();
   const nowIso = new Date(nowMs).toISOString();
-
-  // Kích hoạt / Tăng chuỗi Streak khi đăng khoảnh khắc mới
-  recordDailyStreak();
 
   const tagsWithTheme = (moment.vocabTags || []).map((t) => ({
     ...t,
@@ -385,13 +382,7 @@ export function addMoment(moment: Omit<MomentPost, 'id' | 'timeAgo' | 'reactions
     reactions: { fire: 1, heart: 1, sparkles: 0 },
     comments: [],
   };
-  moments.unshift(newMoment);
-  saveMoments(moments);
-  window.dispatchEvent(new Event('visulingo_moments_changed'));
-
-  // Đồng bộ ngay lập tức lên Neon Cloud PostgreSQL để người khác thấy bài đăng
-  api
-    .post<{ moment: MomentPost }>('/moments', {
+  const res = await api.post<{ moment: MomentPost }>('/moments', {
       authorName: moment.author.name,
       authorAvatar: moment.author.avatar,
       authorBadge: moment.author.badge,
@@ -399,19 +390,14 @@ export function addMoment(moment: Omit<MomentPost, 'id' | 'timeAgo' | 'reactions
       imageUrl: moment.imageUrl,
       tagThemeId: chosenThemeId,
       vocabTags: tagsWithTheme,
-    })
-    .then((res) => {
-      if (res.data?.moment?.id) {
-        const cloudId = res.data.moment.id;
-        const currentList = getMoments();
-        const updatedList = currentList.map((m) => (m.id === localTempId ? { ...m, id: cloudId } : m));
-        saveMoments(updatedList);
-        window.dispatchEvent(new Event('visulingo_moments_changed'));
-      }
-    })
-    .catch((err) => {
-      console.warn('Đang chờ kết nối Cloud để đồng bộ bài đăng:', err?.message || err);
     });
+  if (!res.data?.moment?.id) throw new Error('Máy chủ chưa xác nhận bài đăng.');
+  newMoment.id = res.data.moment.id;
+  newMoment.userId = res.data.moment.userId;
+  moments.unshift(newMoment);
+  saveMoments(moments);
+  window.dispatchEvent(new Event('visulingo_moments_changed'));
+  recordDailyStreak();
 
   return newMoment;
 }
@@ -477,21 +463,30 @@ export function syncCloudMoments(): Promise<MomentPost[]> {
 
   inFlightSyncPromise = (async () => {
     try {
-      const res = await api.get<{ moments: MomentPost[] }>('/moments');
-      const cloudMoments = res.data?.moments;
+      const pageSize = 50;
+      const cloudMoments: MomentPost[] = [];
+      const pageIds = new Set<string>();
+      for (let offset = 0; ; offset += pageSize) {
+        const res = await api.get<{ moments: MomentPost[] }>('/moments', { params: { limit: pageSize, offset } });
+        if (!Array.isArray(res.data?.moments)) throw new Error('Dữ liệu Snap không hợp lệ');
+        if (offset > 0 && res.data.moments.length > 0 && res.data.moments.every((m) => pageIds.has(m.id))) break;
+        res.data.moments.forEach((m) => pageIds.add(m.id));
+        cloudMoments.push(...res.data.moments);
+        if (res.data.moments.length < pageSize) break;
+      }
 
       if (Array.isArray(cloudMoments)) {
         const currentList = getMoments();
 
-        // 1. Lọc trùng lặp từ Cloud: mỗi ảnh của mỗi tác giả chỉ giữ duy nhất 1 bài đăng mới nhất
+        // Retain distinct posts even when the same photo was shared more than once.
         const seenPhotoKeys = new Set<string>();
         const uniqueCloudMoments: MomentPost[] = [];
+        const seenIds = new Set<string>();
         for (const cm of cloudMoments) {
           if (isFakeMoment(cm)) continue;
           const photoKey = `${(cm.author?.name || '').toLowerCase().trim()}_${cm.imageUrl}`;
-          if (seenPhotoKeys.has(photoKey)) {
-            continue; // Bỏ qua bản ghi trùng lặp trên Cloud
-          }
+          if (seenIds.has(cm.id)) continue;
+          seenIds.add(cm.id);
           seenPhotoKeys.add(photoKey);
           uniqueCloudMoments.push(cm);
         }
@@ -503,7 +498,7 @@ export function syncCloudMoments(): Promise<MomentPost[]> {
           const localExisting = currentList.find(
             (m) =>
               m.id === cm.id ||
-              (m.imageUrl === cm.imageUrl &&
+              (m.id.startsWith('moment-') && m.imageUrl === cm.imageUrl &&
                 (m.author?.name || '').toLowerCase().trim() === (cm.author?.name || '').toLowerCase().trim())
           );
           const localComments = localExisting?.comments || [];

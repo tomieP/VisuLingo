@@ -1,7 +1,6 @@
 // Database seed script for VisuLingo.
 // Populates label_mappings, vocabularies, app_settings, and default users tables with initial data.
 
-import bcrypt from 'bcryptjs';
 import { query } from '../config/database';
 import logger from '../utils/logger';
 
@@ -222,45 +221,6 @@ async function seedAppSettings(): Promise<void> {
   }
 }
 
-async function seedDefaultUsers(): Promise<void> {
-  try {
-    const passwordHash = await bcrypt.hash('password123', 10);
-    const defaultUsers = [
-      {
-        email: 'admin@visulingo.com',
-        password_hash: passwordHash,
-        display_name: 'Quản trị viên VisuLingo',
-        role: 'admin',
-        status: 'active',
-      },
-      {
-        email: 'student@visulingo.com',
-        password_hash: passwordHash,
-        display_name: 'Nguyễn Hoàng Phúc',
-        role: 'user',
-        status: 'active',
-      },
-    ];
-
-    for (const u of defaultUsers) {
-      const existing = await query<{ id: string }>(
-        'SELECT id FROM users WHERE lower(email) = $1',
-        [u.email.toLowerCase()],
-      );
-      if (existing.length === 0) {
-        await query(
-          `INSERT INTO users (email, password_hash, display_name, role, status)
-           VALUES ($1, $2, $3, $4, $5)`,
-          [u.email, u.password_hash, u.display_name, u.role, u.status],
-        );
-      }
-    }
-    logger.info(`Seeded ${defaultUsers.length} default users`);
-  } catch (error) {
-    logger.error('Failed to seed default users', error);
-  }
-}
-
 async function main(): Promise<void> {
   try {
     logger.info('Starting database seeding...');
@@ -268,7 +228,6 @@ async function main(): Promise<void> {
     await seedLabelMappings();
     await seedBasicVocabularies();
     await seedAppSettings();
-    await seedDefaultUsers();
 
     logger.info('Database seeding completed successfully');
   } catch (error) {
@@ -281,4 +240,4 @@ async function main(): Promise<void> {
 // Do not use require.main here because project runtime uses ES modules.
 void main();
 
-export { seedLabelMappings, seedBasicVocabularies, seedAppSettings, seedDefaultUsers };
+export { seedLabelMappings, seedBasicVocabularies, seedAppSettings };

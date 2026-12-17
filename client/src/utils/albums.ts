@@ -1,5 +1,6 @@
 import api from '@/services/api';
-import { VocabTag } from './moments';
+import { getCurrentUser } from '@/services/authService';
+import { getMoments, isFakeMoment, MomentPost, VocabTag } from './moments';
 
 export interface Album {
   id: string;
@@ -20,173 +21,133 @@ export interface SnapPhoto {
   vocabTags: VocabTag[];
 }
 
-const ALBUMS_KEY = 'visulingo_user_albums';
-const PHOTOS_KEY = 'visulingo_user_photos';
-
-const FAKE_IMAGE_SUBSTRINGS = [
-  '1518455027359-f3f8164ba6bd', // desk
-  '1555041469-a586c61ea9bc', // sofa
-  '1533089860892-a7c6f0a88666', // croissant
-  '1497215728101-856f4ea42174', // office
-  '1555396273-367ea4eb4db5', // noodles
-  '1416879595882-3373a0480b5b', // garden
-];
-
-export function getAlbums(): Album[] {
+// Never assign the old shared cache to whichever account happens to sign in next.
+const albumsKey = (id: string) => `visulingo_user_albums:${id}`;
+const photosKey = (id: string) => `visulingo_user_photos:${id}`;
+const notify = () => window.dispatchEvent(new Event('visulingo_albums_changed'));
+function readCache<T>(key: string): T[] {
   try {
-    const raw = localStorage.getItem(ALBUMS_KEY);
-    if (!raw) {
-      return [];
-    }
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+    const value = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(value) ? value : [];
+  } catch { return []; }
+}
+function requireUserId(): string {
+  const id = getCurrentUser()?.id;
+  if (!id || !localStorage.getItem('visulingo_token')) throw new Error('Vui lòng đăng nhập để quản lý album.');
+  return id;
+}
+function assertSameUser(id: string): void {
+  if (getCurrentUser()?.id !== id) throw new Error('Tài khoản đã thay đổi. Vui lòng mở lại album.');
 }
 
-/**
- * Đồng bộ danh sách bộ sưu tập từ CSDL PostgreSQL qua API /api/collections
- */
-export async function syncCollectionsFromApi(): Promise<Album[]> {
-  const token = localStorage.getItem('visulingo_token');
-  if (!token) {
-    return getAlbums();
-  }
+export function getOwnAlbumSnaps(): MomentPost[] {
+  const userId = getCurrentUser()?.id;
+  return userId ? getMoments().filter((m) => m.userId === userId && !isFakeMoment(m) && !!m.imageUrl && !m.imageUrl.startsWith('blob:')) : [];
+}
 
+export function getAlbums(): Album[] {
+  const id = getCurrentUser()?.id;
+  return id ? readCache<Album>(albumsKey(id)) : [];
+}
+export function getPhotos(albumId?: string): SnapPhoto[] {
+  const id = getCurrentUser()?.id;
+  const photos = id ? readCache<SnapPhoto>(photosKey(id)) : [];
+  return albumId && albumId !== 'all' ? photos.filter((p) => p.albumId === albumId) : photos;
+}
+
+export async function syncCollectionsFromApi(): Promise<Album[]> {
+  const id = getCurrentUser()?.id;
+  if (!id || !localStorage.getItem('visulingo_token')) return [];
   try {
     const res = await api.get<{ data: any[] }>('/collections');
-    if (res.data?.data) {
-      const mapped: Album[] = res.data.data.map((c) => ({
-        id: c.id,
-        title: c.name,
-        emoji: c.theme || '📁',
-        description: c.description || '',
-        createdAt: c.createdAt,
-        coverImageUrl: c.coverImageUrl,
-        imageCount: c.imageCount,
-      }));
-
-      localStorage.setItem(ALBUMS_KEY, JSON.stringify(mapped));
-      window.dispatchEvent(new Event('visulingo_albums_changed'));
-      return mapped;
-    }
+    if (!Array.isArray(res.data?.data)) throw new Error('Dữ liệu album không hợp lệ.');
+    const mapped: Album[] = res.data.data.map((c) => ({
+      id: c.id, title: c.name, emoji: c.theme || '📁', description: c.description || '',
+      createdAt: c.createdAt, coverImageUrl: c.coverImageUrl, imageCount: c.imageCount,
+    }));
+    // Restore server-confirmed photos on a second device; don't display the old shared cache.
+    const details = await Promise.all(mapped.map(async (album) => {
+      const response = await api.get<{ collection: any }>(`/collections/${album.id}`);
+      const collection = response.data.collection;
+      if (!collection || !Array.isArray(collection.images)) throw new Error('Dữ liệu ảnh không hợp lệ.');
+      return collection.images.map((image: any): SnapPhoto => {
+        const snap = getOwnAlbumSnaps().find((m) => m.imageUrl === image.storagePath);
+        return {
+          id: image.id, albumId: album.id, imageUrl: image.storagePath, caption: snap?.caption || '',
+          createdAt: image.addedAt, vocabTags: snap?.vocabTags || (image.detectedObjects || []).map((o: any) => ({
+            id: o.id, word: o.label, meaningVi: '', x: (o.bbox.x + o.bbox.w / 2) * 100,
+            y: (o.bbox.y + o.bbox.h / 2) * 100,
+          })),
+        };
+      });
+    }));
+    assertSameUser(id);
+    localStorage.setItem(albumsKey(id), JSON.stringify(mapped));
+    localStorage.setItem(photosKey(id), JSON.stringify(details.flat()));
+    notify();
+    return mapped;
   } catch (err) {
-    console.warn('Backend collections sync error, using local cache:', err);
+    console.warn('Không thể đồng bộ album:', err);
+    return getCurrentUser()?.id === id ? getAlbums() : [];
   }
-
-  return getAlbums();
 }
 
 export async function createAlbum(title: string, emoji: string, description?: string): Promise<Album> {
-  const token = localStorage.getItem('visulingo_token');
-  let createdId = `album-${Date.now()}`;
-
-  if (token) {
-    try {
-      const res = await api.post<{ collection: any }>('/collections', {
-        name: title.trim(),
-        theme: emoji || '📁',
-        description: description?.trim(),
-      });
-      if (res.data?.collection?.id) {
-        createdId = res.data.collection.id;
-      }
-    } catch (err) {
-      console.warn('Failed to create collection on backend:', err);
-    }
-  }
-
-  const albums = getAlbums();
-  const newAlbum: Album = {
-    id: createdId,
-    title: title.trim(),
-    emoji: emoji || '📁',
-    description: description?.trim() || '',
-    createdAt: new Date().toISOString(),
+  const id = requireUserId();
+  const res = await api.post<{ collection: any }>('/collections', {
+    name: title.trim(), theme: emoji || '📁', description: description?.trim(),
+  });
+  if (!res.data?.collection?.id) throw new Error('Máy chủ chưa xác nhận album.');
+  assertSameUser(id);
+  const c = res.data.collection;
+  const album: Album = {
+    id: c.id, title: c.name, emoji: c.theme || '📁', description: c.description || '',
+    createdAt: c.createdAt, imageCount: c.imageCount, coverImageUrl: c.coverImageUrl,
   };
-
-  albums.unshift(newAlbum);
-  localStorage.setItem(ALBUMS_KEY, JSON.stringify(albums));
-  window.dispatchEvent(new Event('visulingo_albums_changed'));
-  return newAlbum;
+  localStorage.setItem(albumsKey(id), JSON.stringify([album, ...getAlbums()]));
+  notify();
+  return album;
 }
 
 export async function deleteAlbum(albumId: string): Promise<void> {
-  const token = localStorage.getItem('visulingo_token');
-  if (token && !albumId.startsWith('album-')) {
-    try {
-      await api.delete(`/collections/${albumId}`);
-    } catch (err) {
-      console.warn('Failed to delete collection from backend:', err);
-    }
-  }
-
-  const albums = getAlbums().filter((a) => a.id !== albumId);
-  localStorage.setItem(ALBUMS_KEY, JSON.stringify(albums));
-
-  const photos = getPhotos().filter((p) => p.albumId !== albumId);
-  localStorage.setItem(PHOTOS_KEY, JSON.stringify(photos));
-
-  window.dispatchEvent(new Event('visulingo_albums_changed'));
-}
-
-export function getPhotos(albumId?: string): SnapPhoto[] {
-  try {
-    const raw = localStorage.getItem(PHOTOS_KEY);
-    const photos: SnapPhoto[] = raw ? JSON.parse(raw) : [];
-    const filtered = photos.filter(
-      (p) => p && p.imageUrl && !FAKE_IMAGE_SUBSTRINGS.some((sub) => p.imageUrl.includes(sub))
-    );
-    if (filtered.length !== photos.length) {
-      localStorage.setItem(PHOTOS_KEY, JSON.stringify(filtered));
-    }
-    if (albumId && albumId !== 'all') {
-      return filtered.filter((p) => p.albumId === albumId);
-    }
-    return filtered;
-  } catch {
-    return [];
-  }
+  const id = requireUserId();
+  await api.delete(`/collections/${albumId}`);
+  assertSameUser(id);
+  localStorage.setItem(albumsKey(id), JSON.stringify(getAlbums().filter((a) => a.id !== albumId)));
+  localStorage.setItem(photosKey(id), JSON.stringify(getPhotos().filter((p) => p.albumId !== albumId)));
+  notify();
 }
 
 export async function savePhotoToAlbum(
-  albumId: string,
-  imageUrl: string,
-  vocabTags: VocabTag[],
-  caption?: string,
-  imageId?: string,
-  analysisId?: string,
+  albumId: string, imageUrl: string, vocabTags: VocabTag[], caption?: string,
+  imageId?: string, analysisId?: string, momentId?: string,
 ): Promise<SnapPhoto> {
-  const token = localStorage.getItem('visulingo_token');
-  if (token && !albumId.startsWith('album-') && (imageId || analysisId)) {
-    try {
-      await api.post(`/collections/${albumId}/images`, {
-        imageId,
-        analysisId,
-      });
-    } catch (err) {
-      console.warn('Failed to link image to collection on backend:', err);
-    }
+  const id = requireUserId();
+  if (!getAlbums().some((a) => a.id === albumId)) throw new Error('Vui lòng chọn album của bạn.');
+  if (momentId) {
+    const snap = getOwnAlbumSnaps().find((m) => m.id === momentId && m.imageUrl === imageUrl);
+    if (!snap) throw new Error('Chỉ có thể thêm Snap của bạn vào album.');
+  } else if (!imageId && !analysisId) {
+    throw new Error('Chưa xác định được ảnh của bạn để thêm vào album.');
   }
-
-  const photos = getPhotos();
-  const newPhoto: SnapPhoto = {
-    id: `photo-${Date.now()}`,
-    albumId,
-    imageUrl,
-    caption: caption || '',
-    createdAt: new Date().toISOString(),
-    vocabTags,
+  const res = await api.post<{ imageId: string }>(`/collections/${albumId}/images`, { imageId, analysisId, momentId });
+  if (!res.data?.imageId) throw new Error('Máy chủ chưa xác nhận thêm ảnh.');
+  assertSameUser(id);
+  const photo: SnapPhoto = {
+    id: res.data.imageId, albumId, imageUrl, caption: caption || '',
+    createdAt: new Date().toISOString(), vocabTags,
   };
-  photos.unshift(newPhoto);
-  localStorage.setItem(PHOTOS_KEY, JSON.stringify(photos));
-  window.dispatchEvent(new Event('visulingo_albums_changed'));
-  return newPhoto;
+  localStorage.setItem(photosKey(id), JSON.stringify([photo, ...getPhotos().filter((p) => !(p.albumId === albumId && p.id === photo.id))]));
+  notify();
+  return photo;
 }
 
-export function deletePhoto(photoId: string): void {
-  const photos = getPhotos().filter((p) => p.id !== photoId);
-  localStorage.setItem(PHOTOS_KEY, JSON.stringify(photos));
-  window.dispatchEvent(new Event('visulingo_albums_changed'));
+export async function deletePhoto(photoId: string, albumId?: string): Promise<void> {
+  const id = requireUserId();
+  const photo = getPhotos().find((p) => p.id === photoId && (!albumId || p.albumId === albumId));
+  if (!photo) return;
+  await api.delete(`/collections/${photo.albumId}/images/${photo.id}`);
+  assertSameUser(id);
+  localStorage.setItem(photosKey(id), JSON.stringify(getPhotos().filter((p) => !(p.id === photo.id && p.albumId === photo.albumId))));
+  notify();
 }

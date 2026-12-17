@@ -1,7 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { X, Sparkles, Check, Camera, Layers } from 'lucide-react';
-import { savePhotoToAlbum, Album, getPhotos } from '@/utils/albums';
-import { getMoments, MomentPost } from '@/utils/moments';
+import { savePhotoToAlbum, Album, getPhotos, getOwnAlbumSnaps } from '@/utils/albums';
+import { MomentPost } from '@/utils/moments';
 
 interface AddPhotoToAlbumModalProps {
   album: Album | null;
@@ -14,10 +14,13 @@ export function AddPhotoToAlbumModal({ album, isOpen, onClose, onPhotoAdded }: A
   const [snaps, setSnaps] = useState<MomentPost[]>([]);
   const [selectedMomentIds, setSelectedMomentIds] = useState<string[]>([]);
   const [existingImageUrls, setExistingImageUrls] = useState<Set<string>>(new Set());
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState('');
+  const saving = useRef(false);
 
   useEffect(() => {
     if (isOpen && album) {
-      const allMoments = getMoments();
+      const allMoments = getOwnAlbumSnaps();
       // Keep only valid moments that have an image
       const validSnaps = allMoments.filter((m) => m.imageUrl && !m.imageUrl.startsWith('blob:'));
       setSnaps(validSnaps);
@@ -28,13 +31,14 @@ export function AddPhotoToAlbumModal({ album, isOpen, onClose, onPhotoAdded }: A
       setExistingImageUrls(urlSet);
 
       setSelectedMomentIds([]);
+      setError('');
     }
   }, [isOpen, album]);
 
   if (!isOpen || !album) return null;
 
   const toggleSelect = (momentId: string, isAlreadyInAlbum: boolean) => {
-    if (isAlreadyInAlbum) return;
+    if (isAlreadyInAlbum || saving.current) return;
 
     setSelectedMomentIds((prev) =>
       prev.includes(momentId) ? prev.filter((id) => id !== momentId) : [...prev, momentId]
@@ -42,15 +46,27 @@ export function AddPhotoToAlbumModal({ album, isOpen, onClose, onPhotoAdded }: A
   };
 
   const handleConfirmAdd = async () => {
-    if (selectedMomentIds.length === 0) return;
-
-    const toAdd = snaps.filter((s) => selectedMomentIds.includes(s.id));
-    for (const snap of toAdd) {
-      await savePhotoToAlbum(album.id, snap.imageUrl, snap.vocabTags, snap.caption);
+    if (selectedMomentIds.length === 0 || saving.current) return;
+    saving.current = true;
+    setIsSaving(true);
+    setError('');
+    try {
+      const toAdd = getOwnAlbumSnaps().filter((s) => selectedMomentIds.includes(s.id));
+      if (toAdd.length !== selectedMomentIds.length) throw new Error('Chỉ có thể thêm Snap của bạn. Vui lòng chọn lại ảnh.');
+      for (const snap of toAdd) {
+        await savePhotoToAlbum(album.id, snap.imageUrl, snap.vocabTags, snap.caption, undefined, undefined, snap.id);
+        setExistingImageUrls((prev) => new Set([...prev, snap.imageUrl]));
+        setSelectedMomentIds((prev) => prev.filter((id) => id !== snap.id));
+      }
+      onPhotoAdded();
+      onClose();
+    } catch (err: any) {
+      onPhotoAdded();
+      setError(err.response?.data?.message || err.message || 'Chưa thể thêm ảnh. Vui lòng thử lại.');
+    } finally {
+      saving.current = false;
+      setIsSaving(false);
     }
-
-    onPhotoAdded();
-    onClose();
   };
 
   return (
@@ -82,6 +98,7 @@ export function AddPhotoToAlbumModal({ album, isOpen, onClose, onPhotoAdded }: A
           </button>
         </div>
 
+        {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
         {/* Content: List of user's Snaps */}
         <div className="flex-1 overflow-y-auto pr-1 space-y-3 min-h-[220px]">
           {snaps.length === 0 ? (
@@ -182,7 +199,7 @@ export function AddPhotoToAlbumModal({ album, isOpen, onClose, onPhotoAdded }: A
           <button
             type="button"
             onClick={handleConfirmAdd}
-            disabled={selectedMomentIds.length === 0}
+            disabled={selectedMomentIds.length === 0 || isSaving}
             className="flex-2 py-2.5 rounded-2xl bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-500 text-slate-950 font-extrabold text-xs shadow-xl shadow-amber-400/20 hover:scale-[1.01] active:scale-[0.99] transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
           >
             <Layers className="w-4 h-4" />

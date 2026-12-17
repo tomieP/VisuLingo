@@ -4,6 +4,12 @@ Backend API for VisuLingo — English learning platform with AI object detection
 
 ## Quick Start
 
+Account registration and login require PostgreSQL. Password recovery also requires
+`RESEND_API_KEY` and `RESET_EMAIL_FROM` (a verified sender address). Run the SQL
+migration before enabling recovery; emailed codes expire after 15 minutes.
+Set `JWT_SECRET` to a private random value in production. Existing installations
+with the former default admin account should rotate its password.
+
 ```bash
 # Install dependencies
 npm install

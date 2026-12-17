@@ -18,6 +18,7 @@ import { getMoments, syncCloudMoments, MomentPost } from '@/utils/moments';
 import { getSavedWords, getUserStreak } from '@/utils/storage';
 import { getFriends, addNewFriend, FriendProfile } from '@/utils/friends';
 import { getUnreadNotificationsCount, addNotification, AppNotification } from '@/utils/notifications';
+import { getUserUsername } from '@/services/authService';
 import { getTotalUnreadChatCount } from '@/utils/chat';
 
 function HomePage() {
@@ -41,6 +42,15 @@ function HomePage() {
     // Tự động kết bạn khi mở link mời hoặc quét mã QR chứa ?addFriend=@username
     const addFriendParam = searchParams.get('addFriend');
     if (addFriendParam) {
+      const myUsername = getUserUsername().replace(/^@+/, '').toLowerCase().trim();
+      const targetHandle = addFriendParam.replace(/^@+/, '').toLowerCase().trim();
+
+      // Nếu người dùng quét chính mã QR của mình, không tự kết bạn
+      if (myUsername && targetHandle === myUsername) {
+        window.history.replaceState({}, '', window.location.pathname);
+        return;
+      }
+
       const friendName = searchParams.get('name') || addFriendParam.replace(/^@+/, '');
       const friendAvatar =
         searchParams.get('avatar') ||
@@ -180,12 +190,14 @@ function HomePage() {
     const targetUsername = cleanStr(selectedFriend.username).replace(/^@+/, '');
 
     const friendMoments = moments.filter((m) => {
+      const friendUserId = selectedFriend.id.startsWith('friend-') ? selectedFriend.id.slice(7) : selectedFriend.id;
+      const isUserId = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(friendUserId);
+      if (m.userId && isUserId) return m.userId === friendUserId;
       const authorName = cleanStr(m.author?.name);
+      if (!authorName) return false;
       return (
         authorName === targetName ||
-        authorName.includes(targetName) ||
-        targetName.includes(authorName) ||
-        (targetUsername && (authorName.includes(targetUsername) || targetUsername.includes(authorName)))
+        (!!targetUsername && authorName === targetUsername)
       );
     });
 

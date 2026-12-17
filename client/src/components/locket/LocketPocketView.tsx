@@ -23,6 +23,7 @@ import {
   Layers,
   ChevronRight,
   Pencil,
+  Trophy,
 } from 'lucide-react';
 import { speakWord } from '@/utils/speech';
 import { getAlbums, syncCollectionsFromApi, getPhotos, Album, SnapPhoto } from '@/utils/albums';
@@ -31,6 +32,7 @@ import { getMoments, syncCloudMoments, isAuthorCurrentUser, isFakeMoment, Moment
 import { CreateAlbumModal } from './CreateAlbumModal';
 import { AlbumDetailModal } from './AlbumDetailModal';
 import { AddPhotoToAlbumModal } from './AddPhotoToAlbumModal';
+import { LocketFeedCard } from './LocketFeedCard';
 
 interface LocketPocketViewProps {
   initialSubTab?: 'albums' | 'words';
@@ -42,6 +44,7 @@ export function LocketPocketView({ initialSubTab = 'albums' }: LocketPocketViewP
   const [albums, setAlbums] = useState<Album[]>([]);
   const [photos, setPhotos] = useState<SnapPhoto[]>([]);
   const [moments, setMoments] = useState<MomentPost[]>(getMoments());
+  const [selectedSnap, setSelectedSnap] = useState<MomentPost | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'needs_review' | 'mastered'>('all');
 
@@ -49,6 +52,8 @@ export function LocketPocketView({ initialSubTab = 'albums' }: LocketPocketViewP
   const [isDeckOpen, setIsDeckOpen] = useState(false);
   const [currentDeckIndex, setCurrentDeckIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
+  const [isDeckFinished, setIsDeckFinished] = useState(false);
+  const [reviewDeck, setReviewDeck] = useState<SavedWord[]>([]);
   const [playingWord, setPlayingWord] = useState<string | null>(null);
 
   // Modal states
@@ -148,11 +153,17 @@ export function LocketPocketView({ initialSubTab = 'albums' }: LocketPocketViewP
     ? savedWords.filter((w) => !w.isMastered)
     : savedWords;
 
-  const currentDeckWord = deckWords[currentDeckIndex] || deckWords[0];
+  // Freeze the deck during a session. Marking a word as mastered must not
+  // remove it from the active deck and shift the next card under this index.
+  const currentDeckWord = reviewDeck[currentDeckIndex] || reviewDeck[0];
 
   const handleDeckNext = () => {
     setIsFlipped(false);
-    setCurrentDeckIndex((prev) => (prev + 1) % deckWords.length);
+    if (currentDeckIndex >= reviewDeck.length - 1) {
+      setIsDeckFinished(true);
+    } else {
+      setCurrentDeckIndex((prev) => prev + 1);
+    }
   };
 
   const userStreak = getUserStreak();
@@ -365,9 +376,12 @@ export function LocketPocketView({ initialSubTab = 'albums' }: LocketPocketViewP
               </div>
               <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                 {myMoments.map((snap) => (
-                  <div
+                  <button
+                    type="button"
                     key={snap.id}
-                    className="relative aspect-square rounded-xl overflow-hidden border border-white/10 group shadow-sm bg-black/40"
+                    onClick={() => setSelectedSnap(snap)}
+                    aria-label={`Xem Snap ${snap.caption || ''}`}
+                    className="relative aspect-square rounded-xl overflow-hidden border border-white/10 group shadow-sm bg-black/40 text-left"
                   >
                     <img
                       src={snap.imageUrl}
@@ -382,7 +396,7 @@ export function LocketPocketView({ initialSubTab = 'albums' }: LocketPocketViewP
                         {snap.vocabTags?.length || 0} từ • {snap.timeAgo || 'Gần đây'}
                       </span>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -495,8 +509,10 @@ export function LocketPocketView({ initialSubTab = 'albums' }: LocketPocketViewP
             <button
               type="button"
               onClick={() => {
+                setReviewDeck([...deckWords]);
                 setCurrentDeckIndex(0);
                 setIsFlipped(false);
+                setIsDeckFinished(false);
                 setIsDeckOpen(true);
               }}
               className="w-full p-4 rounded-[26px] bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-500 text-slate-950 font-black shadow-xl shadow-amber-500/20 hover:scale-[1.01] active:scale-[0.99] transition-all flex items-center justify-between group cursor-pointer"
@@ -680,128 +696,200 @@ export function LocketPocketView({ initialSubTab = 'albums' }: LocketPocketViewP
       {/* ========================================================
           FULL-SCREEN INTERACTIVE 3D FLASHCARD STUDY DECK
       ======================================================== */}
-      {isDeckOpen && currentDeckWord && (
+      {isDeckOpen && (isDeckFinished || currentDeckWord) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-200">
           <div className="relative w-full max-w-sm flex flex-col items-center space-y-4">
-            {/* Top Deck Header */}
-            <div className="w-full flex items-center justify-between text-xs text-slate-400 px-1">
-              <span className="font-bold text-amber-300 flex items-center gap-1.5">
-                <Layers className="w-4 h-4" />
-                Thẻ {currentDeckIndex + 1} / {deckWords.length}
-              </span>
-              <button
-                type="button"
-                onClick={() => setIsDeckOpen(false)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* 3D Flip Card Container */}
-            <div
-              onClick={() => setIsFlipped(!isFlipped)}
-              className="w-full h-80 rounded-[36px] bg-[#161D2B] border-2 border-amber-400/60 p-6 flex flex-col justify-between items-center text-center shadow-2xl cursor-pointer relative overflow-hidden transition-all duration-300 hover:border-amber-400 group select-none"
-            >
-              {/* Context Photo Watermark if available */}
-              {currentDeckWord.photoUrl && (
-                <div className="absolute inset-0 opacity-15 pointer-events-none">
-                  <img src={currentDeckWord.photoUrl} alt="" className="w-full h-full object-cover" />
+            {isDeckFinished ? (
+              /* Deck Finished Celebration Screen */
+              <div className="relative w-full max-w-sm rounded-[36px] bg-[#161D2B] border-2 border-amber-400 p-7 flex flex-col items-center text-center shadow-2xl space-y-4 animate-in zoom-in-95 duration-200">
+                <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-amber-400 to-yellow-500 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-400/30 animate-bounce">
+                  <Trophy className="w-8 h-8" />
                 </div>
-              )}
 
-              {/* Card Badge */}
-              <div className="w-full flex items-center justify-between text-[11px] text-slate-400 z-10">
-                <span className="px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10">
-                  {isFlipped ? 'Mặt sau: Nghĩa & Phát âm' : 'Mặt trước: Thử đoán nghĩa'}
-                </span>
-                <span className="text-amber-400 font-bold flex items-center gap-1">
-                  <RotateCw className="w-3 h-3 group-hover:rotate-180 transition-transform duration-500" />
-                  Chạm để lật
-                </span>
-              </div>
+                <div className="space-y-1">
+                  <h3 className="text-xl font-black text-white">Xuất sắc hoàn thành! 🎉</h3>
+                  <p className="text-xs text-slate-300">
+                    Bạn đã hoàn thành buổi ôn tập toàn bộ <strong className="text-amber-400">{reviewDeck.length} từ vựng</strong>!
+                  </p>
+                </div>
 
-              {/* Card Center Content */}
-              <div className="my-auto space-y-2 z-10">
-                {!isFlipped ? (
-                  <>
-                    <h2 className="text-3xl font-black text-white capitalize tracking-tight">
-                      {currentDeckWord.word}
-                    </h2>
-                    {currentDeckWord.ipa && (
-                      <p className="text-sm text-amber-400 font-mono">
-                        {currentDeckWord.ipa}
-                      </p>
-                    )}
-                    <p className="text-xs text-slate-400 pt-2">
-                      (Nghĩ trong đầu nghĩa tiếng Việt trước khi lật nhé!)
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <span className="text-[11px] uppercase font-bold text-amber-400 tracking-wider">
-                      Ý nghĩa tiếng Việt
+                <div className="w-full p-3.5 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-around text-center">
+                  <div>
+                    <span className="text-[10px] text-slate-400 block">Đã ôn tập</span>
+                    <span className="text-base font-black text-amber-300">{reviewDeck.length} từ</span>
+                  </div>
+                  <div className="h-6 w-px bg-white/10" />
+                  <div>
+                    <span className="text-[10px] text-slate-400 block">Đã thuộc</span>
+                    <span className="text-base font-black text-emerald-400">{masteredCount} từ</span>
+                  </div>
+                  <div className="h-6 w-px bg-white/10" />
+                  <div>
+                    <span className="text-[10px] text-slate-400 block">Chuỗi Streak</span>
+                    <span className="text-base font-black text-amber-400 flex items-center justify-center gap-0.5">
+                      <Flame className="w-4 h-4 fill-amber-400" />
+                      {userStreak} ngày
                     </span>
-                    <h2 className="text-2xl font-black text-white">
-                      {currentDeckWord.meaningVi}
-                    </h2>
-                    {currentDeckWord.example && (
-                      <p className="text-xs text-slate-300 italic pt-1 max-w-xs">
-                        "{currentDeckWord.example}"
-                      </p>
-                    )}
-                  </>
-                )}
+                  </div>
+                </div>
+
+                <div className="w-full flex gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCurrentDeckIndex(0);
+                      setIsFlipped(false);
+                      setIsDeckFinished(false);
+                    }}
+                    className="flex-1 py-3 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 text-white font-bold text-xs transition-colors cursor-pointer"
+                  >
+                    Ôn lại từ đầu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsDeckOpen(false);
+                      setIsDeckFinished(false);
+                    }}
+                    className="flex-1 py-3 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black text-xs shadow-lg shadow-amber-400/20 hover:scale-[1.02] active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    Xong & Đóng
+                  </button>
+                </div>
               </div>
+            ) : (
+              <>
+                {/* Top Deck Header */}
+                <div className="w-full flex items-center justify-between text-xs text-slate-400 px-1">
+                  <span className="font-bold text-amber-300 flex items-center gap-1.5">
+                    <Layers className="w-4 h-4" />
+                    Thẻ {currentDeckIndex + 1} / {reviewDeck.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsDeckOpen(false)}
+                    className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
 
-              {/* Pronunciation audio trigger */}
-              <button
-                type="button"
-                onClick={(e) => handlePlayAudio(currentDeckWord.word, e)}
-                className="z-10 flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 hover:bg-amber-400 hover:text-slate-950 text-xs font-bold transition-all cursor-pointer"
-              >
-                <Volume2 className="w-3.5 h-3.5" />
-                <span>Phát âm giọng bản xứ</span>
-              </button>
-            </div>
+                {/* 3D Flip Card Container */}
+                <div
+                  onClick={() => setIsFlipped(!isFlipped)}
+                  className="w-full h-80 rounded-[36px] bg-[#161D2B] border-2 border-amber-400/60 p-6 flex flex-col justify-between items-center text-center shadow-2xl cursor-pointer relative overflow-hidden transition-all duration-300 hover:border-amber-400 group select-none"
+                >
+                  {/* Context Photo Watermark if available */}
+                  {currentDeckWord.photoUrl && (
+                    <div className="absolute inset-0 opacity-15 pointer-events-none">
+                      <img src={currentDeckWord.photoUrl} alt="" className="w-full h-full object-cover" />
+                    </div>
+                  )}
 
-            {/* SRS Recall Action Controls */}
-            <div className="w-full grid grid-cols-2 gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  if (currentDeckWord.isMastered) {
-                    toggleWordMastered(currentDeckWord.id);
-                    setSavedWords(getSavedWords());
-                  }
-                  handleDeckNext();
-                }}
-                className="py-3 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 text-white font-bold text-xs transition-all cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <RotateCw className="w-3.5 h-3.5 text-amber-400" />
-                <span>Cần ôn lại</span>
-              </button>
+                  {/* Card Badge */}
+                  <div className="w-full flex items-center justify-between text-[11px] text-slate-400 z-10">
+                    <span className="px-2.5 py-0.5 rounded-full bg-white/5 border border-white/10">
+                      {isFlipped ? 'Mặt sau: Nghĩa & Phát âm' : 'Mặt trước: Thử đoán nghĩa'}
+                    </span>
+                    <span className="text-amber-400 font-bold flex items-center gap-1">
+                      <RotateCw className="w-3 h-3 group-hover:rotate-180 transition-transform duration-500" />
+                      Chạm để lật
+                    </span>
+                  </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (!currentDeckWord.isMastered) {
-                    toggleWordMastered(currentDeckWord.id);
-                    setSavedWords(getSavedWords());
-                  }
-                  handleDeckNext();
-                }}
-                className="py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs shadow-lg shadow-amber-400/20 transition-all cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Đã nhớ từ này ✓</span>
-              </button>
-            </div>
+                  {/* Card Center Content */}
+                  <div className="my-auto space-y-2 z-10">
+                    {!isFlipped ? (
+                      <>
+                        <h2 className="text-3xl font-black text-white capitalize tracking-tight">
+                          {currentDeckWord.word}
+                        </h2>
+                        {currentDeckWord.ipa && (
+                          <p className="text-sm text-amber-400 font-mono">
+                            {currentDeckWord.ipa}
+                          </p>
+                        )}
+                        <p className="text-xs text-slate-400 pt-2">
+                          (Nghĩ trong đầu nghĩa tiếng Việt trước khi lật nhé!)
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-[11px] uppercase font-bold text-amber-400 tracking-wider">
+                          Ý nghĩa tiếng Việt
+                        </span>
+                        <h2 className="text-2xl font-black text-white">
+                          {currentDeckWord.meaningVi}
+                        </h2>
+                        {currentDeckWord.example && (
+                          <p className="text-xs text-slate-300 italic pt-1 max-w-xs">
+                            "{currentDeckWord.example}"
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </div>
+
+                  {/* Pronunciation audio trigger */}
+                  <button
+                    type="button"
+                    onClick={(e) => handlePlayAudio(currentDeckWord.word, e)}
+                    className="z-10 flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 hover:bg-amber-400 hover:text-slate-950 text-xs font-bold transition-all cursor-pointer"
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>Phát âm giọng bản xứ</span>
+                  </button>
+                </div>
+
+                {/* SRS Recall Action Controls */}
+                <div className="w-full grid grid-cols-2 gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (getSavedWords().find((word) => word.id === currentDeckWord.id)?.isMastered) {
+                        toggleWordMastered(currentDeckWord.id);
+                        setSavedWords(getSavedWords());
+                      }
+                      handleDeckNext();
+                    }}
+                    className="py-3 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 text-white font-bold text-xs transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <RotateCw className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Cần ôn lại</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!getSavedWords().find((word) => word.id === currentDeckWord.id)?.isMastered) {
+                        toggleWordMastered(currentDeckWord.id);
+                        setSavedWords(getSavedWords());
+                      }
+                      handleDeckNext();
+                    }}
+                    className="py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs shadow-lg shadow-amber-400/20 transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Đã nhớ từ này ✓</span>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
 
       {/* Create Album Modal */}
+      {selectedSnap && (
+        <div className="fixed inset-0 z-[60] overflow-y-auto bg-black/90 p-4" onClick={() => setSelectedSnap(null)}>
+          <div className="mx-auto w-full max-w-md pt-8 pb-10" onClick={(e) => e.stopPropagation()}>
+            <button type="button" onClick={() => setSelectedSnap(null)} className="mb-3 rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-white">
+              Đóng
+            </button>
+            <LocketFeedCard moment={selectedSnap} />
+          </div>
+        </div>
+      )}
       <CreateAlbumModal
         isOpen={showCreateAlbum}
         onClose={() => setShowCreateAlbum(false)}

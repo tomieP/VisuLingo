@@ -83,13 +83,14 @@ export async function addImageToCollection(req: Request, res: Response, next: Ne
   try {
     const userId = req.user!.userId;
     const { id } = req.params as { id: string };
-    const { analysisId, imageId } = req.body as Record<string, unknown>;
+    const { analysisId, imageId, momentId } = req.body as Record<string, unknown>;
 
     const result = await collectionService.addImageToCollection(
       userId,
       id,
       typeof analysisId === 'string' ? analysisId : undefined,
       typeof imageId === 'string' ? imageId : undefined,
+      typeof momentId === 'string' ? momentId : undefined,
     );
 
     res.status(201).json(result);

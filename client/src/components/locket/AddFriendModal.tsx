@@ -113,6 +113,13 @@ export function AddFriendModal({ isOpen, onClose, onFriendAdded }: AddFriendModa
 
         if (friendParam) {
           const cleanHandle = friendParam.startsWith('@') ? friendParam : `@${friendParam}`;
+          const targetUser = cleanHandle.replace(/^@+/, '').toLowerCase().trim();
+          if (targetUser === cleanUsername.toLowerCase()) {
+            setSearchMessage('Đây là link mời của chính bạn! Hãy chia sẻ link này cho bạn bè nhé ✨');
+            setSearchQuery('');
+            return;
+          }
+
           const newFriend: FriendProfile = {
             id: `friend-${cleanHandle.toLowerCase().replace(/[^a-z0-9_.]/g, '')}`,
             name: nameParam || cleanHandle,
@@ -160,6 +167,14 @@ export function AddFriendModal({ isOpen, onClose, onFriendAdded }: AddFriendModa
   const currentFriends = getFriends();
 
   const handleAddPerson = (person: FriendProfile) => {
+    const cleanSelf = cleanUsername.toLowerCase();
+    const personHandle = person.username.replace(/^@+/, '').toLowerCase();
+    if (cleanSelf && personHandle === cleanSelf) {
+      setSearchMessage('Bạn không thể tự kết bạn với chính mình!');
+      setTimeout(() => setSearchMessage(null), 3000);
+      return;
+    }
+
     addNewFriend(person);
     onFriendAdded?.();
     setSearchMessage(`Đã kết bạn với ${person.name}!`);
@@ -172,6 +187,13 @@ export function AddFriendModal({ isOpen, onClose, onFriendAdded }: AddFriendModa
       u.username ||
       'snapper';
     const cleanHandle = rawHandle.replace(/^@+/, '').toLowerCase().trim();
+
+    if (cleanHandle === cleanUsername.toLowerCase() || (currentUser?.id && String(u.id) === String(currentUser.id))) {
+      setSearchMessage('Đây là tài khoản của bạn! Không thể tự kết bạn.');
+      setTimeout(() => setSearchMessage(null), 3000);
+      return;
+    }
+
     const newPerson: FriendProfile = {
       id: `friend-${u.id}`,
       name: u.displayName || cleanHandle,
@@ -191,8 +213,13 @@ export function AddFriendModal({ isOpen, onClose, onFriendAdded }: AddFriendModa
   const handleManualAddUsername = () => {
     const raw = searchQuery.trim();
     if (!raw) return;
-    const cleanHandle = raw.replace(/^@+/, '');
+    const cleanHandle = raw.replace(/^@+/, '').toLowerCase().trim();
     const formattedUsername = `@${cleanHandle}`;
+
+    if (cleanHandle === cleanUsername.toLowerCase()) {
+      setSearchMessage('Bạn không thể tự kết bạn với chính mình!');
+      return;
+    }
 
     if (currentFriends.some((f) => f.username.toLowerCase() === formattedUsername.toLowerCase())) {
       setSearchMessage('Tài khoản này đã có trong danh sách bạn bè của bạn rồi!');
@@ -467,6 +494,10 @@ export function AddFriendModal({ isOpen, onClose, onFriendAdded }: AddFriendModa
                       'snapper';
                     const cleanHandle = rawHandle.replace(/^@+/, '').toLowerCase().trim();
                     const displayTag = `@${cleanHandle}`;
+                    const isSelf = Boolean(
+                      cleanHandle === cleanUsername.toLowerCase() ||
+                      (currentUser?.id && String(u.id) === String(currentUser.id))
+                    );
 
                     return (
                       <div
@@ -482,6 +513,7 @@ export function AddFriendModal({ isOpen, onClose, onFriendAdded }: AddFriendModa
                           <div className="min-w-0">
                             <p className="text-xs font-bold text-white truncate">
                               {u.displayName || cleanHandle}
+                              {isSelf && <span className="ml-1.5 text-[10px] text-amber-400 font-normal">(Tôi)</span>}
                             </p>
                             <p className="text-[11px] text-amber-400 font-mono font-bold truncate">
                               {displayTag}
@@ -492,14 +524,16 @@ export function AddFriendModal({ isOpen, onClose, onFriendAdded }: AddFriendModa
                         <button
                           type="button"
                           onClick={() => handleAddServerUser(u)}
-                          disabled={isAlreadyFriend}
+                          disabled={isAlreadyFriend || isSelf}
                           className={`px-3 py-1.5 rounded-full text-xs font-bold shrink-0 transition-all ${
-                            isAlreadyFriend
+                            isSelf
+                              ? 'bg-white/10 text-slate-400 border border-white/10 cursor-not-allowed'
+                              : isAlreadyFriend
                               ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 cursor-default'
                               : 'bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-md shadow-amber-400/20 cursor-pointer active:scale-95'
                           }`}
                         >
-                          {isAlreadyFriend ? '✓ Đã kết bạn' : '+ Kết bạn'}
+                          {isSelf ? 'Chính mình' : isAlreadyFriend ? '✓ Đã kết bạn' : '+ Kết bạn'}
                         </button>
                       </div>
                     );

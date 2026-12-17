@@ -21,6 +21,13 @@ export function NotificationsModal({
 }: NotificationsModalProps) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [activeTab, setActiveTab] = useState<'all' | 'vocab'>('all');
+  const [previewSnap, setPreviewSnap] = useState<{
+    imageUrl: string;
+    actorName: string;
+    text: string;
+    timeAgo?: string;
+  } | null>(null);
+  const [previewImageFailed, setPreviewImageFailed] = useState(false);
 
   const loadNotifs = () => setNotifications(getNotifications());
 
@@ -41,6 +48,17 @@ export function NotificationsModal({
 
   const handleAction = (e: React.MouseEvent, notif: AppNotification) => {
     e.stopPropagation();
+    if (notif.actionType === 'view_snap' && notif.snapThumbnail) {
+      setPreviewImageFailed(false);
+      setPreviewSnap({
+        imageUrl: notif.snapThumbnail,
+        actorName: notif.actor.name,
+        text: notif.text,
+        timeAgo: notif.timeAgo,
+      });
+      markNotificationAsRead(notif.id);
+      return;
+    }
     if (notif.actionType === 'view_snap' && onOpenChatWithFriend) {
       onClose();
       onOpenChatWithFriend(notif.actor.name);
@@ -179,7 +197,19 @@ export function NotificationsModal({
                     <img
                       src={notif.snapThumbnail}
                       alt=""
-                      className="w-10 h-10 rounded-xl object-cover shrink-0 border border-white/10 ring-1 ring-white/5 shadow-xs"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPreviewImageFailed(false);
+                        setPreviewSnap({
+                          imageUrl: notif.snapThumbnail!,
+                          actorName: notif.actor.name,
+                          text: notif.text,
+                          timeAgo: notif.timeAgo,
+                        });
+                        markNotificationAsRead(notif.id);
+                      }}
+                      className="w-10 h-10 rounded-xl object-cover shrink-0 border border-white/10 ring-1 ring-white/5 shadow-xs cursor-pointer hover:scale-105 active:scale-95 transition-all"
+                      title="Bấm để xem ảnh Snap này"
                     />
                   )}
                 </div>
@@ -203,15 +233,15 @@ export function NotificationsModal({
                   <div className="pt-1 pl-10 flex items-center justify-between">
                     <button
                       type="button"
-                      disabled={notif.actionCompleted}
+                      disabled={notif.actionCompleted && notif.actionType !== 'view_snap'}
                       onClick={(e) => handleAction(e, notif)}
                       className={`px-3 py-1 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 ${
-                        notif.actionCompleted
+                        notif.actionCompleted && notif.actionType !== 'view_snap'
                           ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                           : 'bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-sm shadow-amber-400/20 active:scale-95'
                       }`}
                     >
-                      {notif.actionCompleted ? (
+                      {notif.actionCompleted && notif.actionType !== 'view_snap' ? (
                         <>
                           <Check className="w-3.5 h-3.5" />
                           <span>Đã hoàn thành</span>
@@ -236,6 +266,67 @@ export function NotificationsModal({
           )}
         </div>
       </div>
+
+      {/* Lightbox Preview Snap Modal */}
+      {previewSnap && (
+        <div
+          onClick={() => setPreviewSnap(null)}
+          className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-sm bg-[#161D2B] border border-white/20 rounded-[32px] overflow-hidden shadow-2xl flex flex-col animate-in zoom-in-95 duration-200"
+          >
+            {/* Header */}
+            <div className="p-3.5 flex items-center justify-between border-b border-white/10 bg-black/40">
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse" />
+                <span className="text-xs font-bold text-white">Khoảnh khắc Snap</span>
+                {previewSnap.timeAgo && (
+                  <span className="text-[10px] text-slate-400 font-medium">• {previewSnap.timeAgo}</span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewSnap(null)}
+                className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Photo */}
+            <div className="w-full aspect-[3/4] bg-black flex items-center justify-center overflow-hidden">
+              {previewImageFailed ? (
+                <p className="px-6 text-center text-xs text-slate-400">
+                  Ảnh Snap này không còn khả dụng. Hãy thử đồng bộ lại bảng tin.
+                </p>
+              ) : (
+                <img
+                  src={previewSnap.imageUrl}
+                  alt="Snap preview"
+                  onError={() => setPreviewImageFailed(true)}
+                  className="w-full h-full object-cover select-none"
+                />
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 bg-[#161D2B] space-y-2.5 border-t border-white/10">
+              <p className="text-xs text-white leading-relaxed">
+                <strong className="text-amber-300">{previewSnap.actorName}</strong> {previewSnap.text}
+              </p>
+              <button
+                type="button"
+                onClick={() => setPreviewSnap(null)}
+                className="w-full py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs transition-colors cursor-pointer"
+              >
+                Đóng ảnh
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

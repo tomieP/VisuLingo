@@ -1,19 +1,28 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Mail, Lock, Eye, EyeOff, ArrowRight, Sparkles, Flame, CheckCircle2, Download } from 'lucide-react';
 import { VisuLingoLogo } from '@/components/common/VisuLingoLogo';
 import { InstallAppModal } from '@/components/common/InstallAppModal';
-import { loginUser } from '@/services/authService';
+import { loginUser, requestPasswordReset, resetPassword } from '@/services/authService';
 
 function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
+  const [isResetOpen, setIsResetOpen] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetRequested, setResetRequested] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [resetMessage, setResetMessage] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [isResetting, setIsResetting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,16 +36,63 @@ function LoginPage() {
       if (auth.user.role === 'admin') {
         navigate('/admin');
       } else {
-        navigate('/');
+        const from = (location.state as { from?: string } | null)?.from;
+        navigate(from && from.startsWith('/') && !from.startsWith('//') ? from : '/', { replace: true });
       }
     } catch (err: any) {
       const msg =
         err?.response?.data?.message ||
         err?.response?.data?.error ||
+        err?.message ||
         'Email hoặc mật khẩu không chính xác!';
       setError(msg);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setResetError(null);
+    setResetMessage(null);
+
+    if (!resetRequested) {
+      try {
+        setIsResetting(true);
+        setResetMessage(await requestPasswordReset(resetEmail));
+        setResetRequested(true);
+      } catch (err: any) {
+        setResetError(err?.message || 'Không gửi được mã khôi phục.');
+      } finally {
+        setIsResetting(false);
+      }
+      return;
+    }
+
+    if (newPassword.length < 8) {
+      setResetError('Mật khẩu mới phải có ít nhất 8 ký tự.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setResetError('Hai mật khẩu chưa khớp nhau.');
+      return;
+    }
+
+    try {
+      setIsResetting(true);
+      const message = await resetPassword(resetEmail, resetCode, newPassword);
+      setResetMessage(message);
+      setEmail(resetEmail.trim().toLowerCase());
+      setPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setIsResetOpen(false);
+      setError(null);
+      window.alert(message);
+    } catch (err: any) {
+      setResetError(err?.message || 'Không thể đặt lại mật khẩu. Vui lòng thử lại.');
+    } finally {
+      setIsResetting(false);
     }
   };
 
@@ -115,9 +171,14 @@ function LoginPage() {
                 </label>
                 <button
                   type="button"
-                  onClick={() =>
-                    alert('Vui lòng liên hệ quản trị viên hoặc sử dụng tính năng đặt lại mật khẩu.')
-                  }
+                  onClick={() => {
+                    setResetEmail(email);
+                    setResetError(null);
+                    setResetMessage(null);
+                    setResetCode('');
+                    setResetRequested(false);
+                    setIsResetOpen(true);
+                  }}
                   className="text-[11px] text-amber-400 hover:underline font-medium cursor-pointer"
                 >
                   Quên mật khẩu?
@@ -143,20 +204,6 @@ function LoginPage() {
               </div>
             </div>
 
-            {/* Remember Me */}
-            <div className="flex items-center justify-between text-xs text-slate-400 pt-0.5">
-              <label className="flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="w-4 h-4 rounded border-white/20 bg-white/5 text-amber-400 accent-amber-400 focus:ring-0 cursor-pointer"
-                />
-                <span>Ghi nhớ đăng nhập</span>
-              </label>
-              <span className="text-[10px] text-slate-500">Bảo mật JWT</span>
-            </div>
-
             {/* Submit Button */}
             <button
               type="submit"
@@ -172,7 +219,7 @@ function LoginPage() {
           <div className="text-center pt-3 border-t border-white/10">
             <p className="text-xs text-slate-400">
               Chưa là Snapper?{' '}
-              <Link to="/register" className="text-amber-400 font-bold hover:underline">
+              <Link to="/register" state={location.state} className="text-amber-400 font-bold hover:underline">
                 Đăng ký tham gia ngay
               </Link>
             </p>
@@ -197,6 +244,89 @@ function LoginPage() {
           </span>
         </div>
       </div>
+
+      {isResetOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+          <div className="w-full max-w-sm rounded-[28px] bg-[#161D2B] border border-white/15 p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3 mb-5">
+              <div>
+                <h2 className="text-lg font-black text-white">Khôi phục mật khẩu</h2>
+                <p className="mt-1 text-xs text-slate-400">{resetRequested ? 'Nhập mã đã gửi qua email và mật khẩu mới.' : 'Nhập email để nhận mã khôi phục.'}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsResetOpen(false)}
+                className="w-8 h-8 rounded-full bg-white/5 text-slate-400 hover:text-white hover:bg-white/10"
+                aria-label="Đóng"
+              >
+                ×
+              </button>
+            </div>
+
+            {resetError && (
+              <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300">
+                {resetError}
+              </div>
+            )}
+            {resetMessage && (
+              <div className="mb-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-xs text-emerald-300">
+                {resetMessage}
+              </div>
+            )}
+
+            <form onSubmit={handleResetPassword} className="space-y-3.5">
+              <input
+                type="email"
+                required
+                disabled={resetRequested}
+                autoComplete="email"
+                placeholder="Email tài khoản"
+                value={resetEmail}
+                onChange={(e) => setResetEmail(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-hidden focus:border-amber-400"
+              />
+              {resetRequested && <>
+              <input
+                type="text"
+                required
+                autoComplete="one-time-code"
+                placeholder="Mã khôi phục trong email"
+                value={resetCode}
+                onChange={(e) => setResetCode(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-hidden focus:border-amber-400"
+              />
+              <input
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                placeholder="Mật khẩu mới (ít nhất 8 ký tự)"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-hidden focus:border-amber-400"
+              />
+              <input
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                placeholder="Nhập lại mật khẩu mới"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white placeholder-slate-500 focus:outline-hidden focus:border-amber-400"
+              />
+              </>}
+              <button
+                type="submit"
+                disabled={isResetting}
+                className="w-full py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-sm disabled:opacity-50"
+              >
+                {isResetting ? 'Đang xử lý...' : resetRequested ? 'Đặt lại mật khẩu' : 'Gửi mã khôi phục'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* PWA Install App Modal for iOS & Android */}
       <InstallAppModal

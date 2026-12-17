@@ -71,7 +71,8 @@ export function executeNotificationAction(notifId: string): void {
   const target = notifs.find((n) => n.id === notifId);
   if (!target) return;
 
-  target.actionCompleted = true;
+  // Viewing a Snap is repeatable; it should never permanently disable its button.
+  target.actionCompleted = target.actionType === 'view_snap' ? false : true;
   target.isRead = true;
 
   if (target.actionType === 'save_words' && target.vocabWords) {

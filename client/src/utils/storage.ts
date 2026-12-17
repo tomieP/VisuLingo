@@ -43,12 +43,17 @@ export async function syncSavedWordsFromApi(): Promise<SavedWord[]> {
   }
 
   try {
-    const res = await api.get<{ data: any[] }>('/saved-words?page=1&limit=50');
+    const res = await api.get<{ data: any[]; pagination: { totalPages: number } }>('/saved-words?page=1&limit=50');
     if (res.data?.data) {
+      const allItems = [...res.data.data];
+      for (let page = 2; page <= res.data.pagination.totalPages; page++) {
+        const next = await api.get<{ data: any[] }>('/saved-words', { params: { page, limit: 50 } });
+        allItems.push(...next.data.data);
+      }
       const currentLocal = getSavedWords();
       const masteredSet = new Set(currentLocal.filter((w) => w.isMastered).map((w) => w.word.toLowerCase()));
 
-      const mapped: SavedWord[] = res.data.data.map((item) => ({
+      const mapped: SavedWord[] = allItems.map((item) => ({
         id: item.id,
         word: item.word,
         meaningVi: item.meaningVi,

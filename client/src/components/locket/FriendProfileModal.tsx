@@ -17,6 +17,7 @@ import { LocketSticker } from './LocketSticker';
 import { speakWord } from '@/utils/speech';
 import { saveWord } from '@/utils/storage';
 import { resolveStickerOverlaps } from '@/utils/stickerLayout';
+import { getMoments } from '@/utils/moments';
 
 interface FriendProfileModalProps {
   friend: FriendProfile | null;
@@ -47,7 +48,26 @@ export function FriendProfileModal({
 
   if (!isOpen || !friend) return null;
 
-  const albums = friend.albums || [];
+  const friendUserId = friend.id.startsWith('friend-') ? friend.id.slice(7) : friend.id;
+  const hasUserId = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(friendUserId);
+  const friendName = friend.name.trim().toLowerCase();
+  const friendHandle = friend.username.replace(/^@+/, '').trim().toLowerCase();
+  const snaps = getMoments().filter((moment) => {
+    if (hasUserId && moment.userId) return moment.userId === friendUserId;
+    const author = moment.author?.name?.trim().toLowerCase();
+    return !!author && (author === friendName || (!!friendHandle && author === friendHandle));
+  });
+  const albums: FriendAlbum[] = [...(friend.albums || [])];
+  if (snaps.length) {
+    albums.unshift({
+      id: 'cloud-snaps', title: 'Snap đã chia sẻ', emoji: '📷',
+      description: 'Các Snap trên bảng tin',
+      photos: snaps.map((snap) => ({
+        id: snap.id, imageUrl: snap.imageUrl, caption: snap.caption,
+        timeAgo: snap.timeAgo, vocabTags: snap.vocabTags || [],
+      })),
+    });
+  }
 
   const handleFollowToggle = () => {
     toggleFollowFriend(friend.id);

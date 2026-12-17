@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
+import { queryOne } from '../config/database';
 
 export interface AuthenticatedUser {
   userId: string;
@@ -19,7 +20,7 @@ interface JwtPayload {
  *   -> Trả về lỗi HTTP 401 (code: "UNAUTHORIZED", message: "Phiên đăng nhập không hợp lệ hoặc đã hết hạn", retryable: false).
  * - Gán thông tin người dùng vào context yêu cầu: req.user = { userId: payload.userId, role: payload.role }.
  */
-export function authenticateJwt(req: Request, res: Response, next: NextFunction): void {
+export async function authenticateJwt(req: Request, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -53,10 +54,14 @@ export function authenticateJwt(req: Request, res: Response, next: NextFunction)
       return;
     }
 
-    req.user = {
-      userId: decoded.userId,
-      role: decoded.role,
-    };
+    const account = await queryOne<{ role: string; status: string }>(
+      'SELECT role, status FROM users WHERE id = $1', [decoded.userId]
+    );
+    if (!account || account.status !== 'active') {
+      res.status(401).json({ code: 'UNAUTHORIZED', message: 'Tài khoản không còn hoạt động', retryable: false });
+      return;
+    }
+    req.user = { userId: decoded.userId, role: account.role };
 
     next();
   } catch (error) {
@@ -103,7 +108,7 @@ export function requireRole(roles: string[]) {
  * - Dùng cho các endpoint cho phép cả khách và người dùng đăng nhập (ví dụ: upload & analyze ảnh).
  * - Nếu có token hợp lệ thì gán req.user, nếu không có hoặc lỗi token thì vẫn cho phép đi tiếp dưới tư cách khách.
  */
-export function optionalAuthenticate(req: Request, _res: Response, next: NextFunction): void {
+export async function optionalAuthenticate(req: Request, _res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -118,10 +123,10 @@ export function optionalAuthenticate(req: Request, _res: Response, next: NextFun
   try {
     const decoded = jwt.verify(token, env.JWT_SECRET) as JwtPayload;
     if (decoded && decoded.userId && decoded.role) {
-      req.user = {
-        userId: decoded.userId,
-        role: decoded.role,
-      };
+      const account = await queryOne<{ role: string; status: string }>(
+        'SELECT role, status FROM users WHERE id = $1', [decoded.userId]
+      );
+      if (account?.status === 'active') req.user = { userId: decoded.userId, role: account.role };
     }
     next();
   } catch {

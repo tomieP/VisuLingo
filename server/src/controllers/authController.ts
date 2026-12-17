@@ -95,3 +95,40 @@ export async function searchUsersController(req: Request, res: Response, next: N
     next(error);
   }
 }
+
+export async function resetPasswordController(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { email, code, newPassword } = req.body as Record<string, unknown>;
+
+    if (typeof email !== 'string' || !EMAIL_REGEX.test(email.trim())) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Email không hợp lệ', retryable: false });
+      return;
+    }
+    if (typeof code !== 'string' || !/^[a-f0-9]{48}$/i.test(code.trim())) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Mã khôi phục không hợp lệ', retryable: false });
+      return;
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Mật khẩu mới tối thiểu 8 ký tự', retryable: false });
+      return;
+    }
+
+    const result = await authService.resetPassword(email as string, code as string, newPassword as string);
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function requestPasswordResetController(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const { email } = req.body as Record<string, unknown>;
+    if (typeof email !== 'string' || !EMAIL_REGEX.test(email.trim())) {
+      res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Email không hợp lệ', retryable: false });
+      return;
+    }
+    res.status(200).json(await authService.requestPasswordReset(email));
+  } catch (error) {
+    next(error);
+  }
+}

@@ -54,7 +54,7 @@ api.interceptors.response.use(
 
     // Tự động thử lại nếu gặp lỗi mạng hoặc Render đang khởi động lạnh
     const config = error.config;
-    if (config && !config._retry) {
+    if (config && !config._retry && !error.response && config.method?.toLowerCase() === 'get') {
       config._retry = true;
       // Đổi qua lại giữa Vercel proxy và Render trực tiếp nếu một bên bị gián đoạn mạng
       if (config.baseURL && config.baseURL.includes('vercel.app')) {

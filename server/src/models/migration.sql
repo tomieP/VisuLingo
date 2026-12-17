@@ -26,12 +26,18 @@ CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
 CREATE INDEX IF NOT EXISTS idx_users_status ON users(status);
 
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  token_hash CHAR(64) UNIQUE NOT NULL,
+  expires_at TIMESTAMP NOT NULL
+);
+
 -- 2. images table
 CREATE TABLE IF NOT EXISTS images (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   original_filename VARCHAR(255) NOT NULL,
-  storage_path VARCHAR(500) NOT NULL,
+  storage_path TEXT NOT NULL,
   mime_type VARCHAR(100) NOT NULL,
   file_size_bytes BIGINT NOT NULL,
   width_px INTEGER,
@@ -40,6 +46,8 @@ CREATE TABLE IF NOT EXISTS images (
 );
 
 CREATE INDEX IF NOT EXISTS idx_images_user_id ON images(user_id);
+-- Snap images may be data URLs; do not truncate them when linking to an album.
+ALTER TABLE images ALTER COLUMN storage_path TYPE TEXT;
 CREATE INDEX IF NOT EXISTS idx_images_uploaded_at ON images(uploaded_at);
 
 -- 3. detected_objects table
@@ -193,17 +201,6 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX  IF NOT EXISTS idx_audit_logs_user_id ON audit_logs(user_id);
 CREATE INDEX  IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
-
--- 13. Ensure default admin user exists
-INSERT INTO users (email, password_hash, display_name, role, status)
-VALUES (
-  'admin@visulingo.com',
-  crypt('password123', gen_salt('bf')),
-  'Quản trị viên VisuLingo',
-  'admin',
-  'active'
-)
-ON CONFLICT (email) DO NOTHING;
 
 -- 14. moments table (Cloud Locket Feed)
 CREATE TABLE IF NOT EXISTS moments (

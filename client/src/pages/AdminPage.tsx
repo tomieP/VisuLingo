@@ -45,8 +45,7 @@ import {
 import { VisuLingoLogo } from '@/components/common/VisuLingoLogo';
 import { getMoments, MomentPost, deleteMoment } from '@/utils/moments';
 import { speakWord } from '@/utils/speech';
-import api from '@/services/api';
-import { logoutUser, getCurrentUser, getRegisteredAccounts } from '@/services/authService';
+import { logoutUser, getCurrentUser } from '@/services/authService';
 import {
   fetchAdminStats,
   fetchAdminUsers,
@@ -153,19 +152,6 @@ function AdminPage() {
     setIsLoading(true);
 
     try {
-      // 1. Luôn xác thực quyền Quản trị viên lấy JWT Token chính chủ từ máy chủ Render
-      try {
-        const authRes = await api.post<{ token: string }>('/auth/login', {
-          email: 'admin@visulingo.com',
-          password: 'password123',
-        });
-        if (authRes.data?.token) {
-          localStorage.setItem('visulingo_token', authRes.data.token);
-        }
-      } catch (err) {
-        console.warn('Không thể gia hạn Admin token:', err);
-      }
-
       let [statsData, usersData, vocabData, settingsData] = await Promise.all([
         fetchAdminStats().catch(() => null),
         fetchAdminUsers({ limit: 100 }).catch(() => null),
@@ -173,42 +159,10 @@ function AdminPage() {
         fetchAdminSettings().catch(() => []),
       ]);
 
-      // Nếu lần gọi đầu chưa thành công (ví dụ Render đang khởi động lạnh), thử lại 1 lần
-      if (!usersData || !usersData.users || usersData.users.length === 0) {
-        try {
-          const authRes = await api.post<{ token: string }>('/auth/login', {
-            email: 'admin@visulingo.com',
-            password: 'password123',
-          });
-          if (authRes.data?.token) {
-            localStorage.setItem('visulingo_token', authRes.data.token);
-            usersData = await fetchAdminUsers({ limit: 100 }).catch(() => null);
-            if (!statsData) statsData = await fetchAdminStats().catch(() => null);
-          }
-        } catch {}
-      }
-
       // Kết hợp dữ liệu tài khoản thực tế từ PostgreSQL
       let finalUsers: AdminUser[] = [];
       if (usersData?.users && usersData.users.length > 0) {
         finalUsers = [...usersData.users];
-      }
-
-      const localAccounts = getRegisteredAccounts();
-      for (const loc of localAccounts) {
-        if (!finalUsers.some((u) => u.email.toLowerCase() === loc.email.toLowerCase())) {
-          finalUsers.push({
-            id: `usr-reg-${loc.username || loc.email}`,
-            email: loc.email,
-            displayName: loc.displayName || loc.username,
-            role: loc.email.toLowerCase().includes('admin') ? 'admin' : 'user',
-            status: 'active',
-            createdAt: loc.createdAt || new Date().toISOString(),
-            lastLoginAt: new Date().toISOString(),
-            totalSavedWords: 0,
-            totalCollections: 0,
-          });
-        }
       }
 
       // Giữ lại cache cũ nếu mạng chập chờn, chống hiện tượng "ẩn hiện" tài khoản

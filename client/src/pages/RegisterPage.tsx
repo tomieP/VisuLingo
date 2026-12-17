@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Mail, Lock, User as UserIcon, Eye, EyeOff, ArrowRight, Download } from 'lucide-react';
 import { VisuLingoLogo } from '@/components/common/VisuLingoLogo';
 import { InstallAppModal } from '@/components/common/InstallAppModal';
@@ -7,6 +7,7 @@ import { registerUser } from '@/services/authService';
 
 function RegisterPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
@@ -43,11 +44,13 @@ function RegisterPage() {
         username,
       });
 
-      navigate('/');
+      const from = (location.state as { from?: string } | null)?.from;
+      navigate(from && from.startsWith('/') && !from.startsWith('//') ? from : '/', { replace: true });
     } catch (err: any) {
       const msg =
         err?.response?.data?.message ||
         err?.response?.data?.error ||
+        err?.message ||
         'Đăng ký không thành công. Vui lòng thử lại!';
       setError(msg);
     } finally {
@@ -236,7 +239,7 @@ function RegisterPage() {
           <div className="text-center pt-3 border-t border-white/10">
             <p className="text-xs text-slate-400">
               Đã là Snapper?{' '}
-              <Link to="/login" className="text-amber-400 font-bold hover:underline">
+              <Link to="/login" state={location.state} className="text-amber-400 font-bold hover:underline">
                 Đăng nhập
               </Link>
             </p>

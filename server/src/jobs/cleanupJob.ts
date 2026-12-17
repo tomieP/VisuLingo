@@ -29,17 +29,19 @@ export async function cleanExpiredAnalysisSessions(): Promise<{ deletedSessions:
 
     // Kiểm tra từng ảnh: nếu không nằm trong collection và không nằm trong saved_words thì xóa
     for (const imgId of candidateImageIds) {
-      const refs = await queryOne<{ col_count: string; saved_count: string }>(
+      const refs = await queryOne<{ col_count: string; saved_count: string; snap_count: string; cover_count: string }>(
         `SELECT
            (SELECT COUNT(*) FROM collection_images WHERE image_id = $1)::text AS col_count,
-           (SELECT COUNT(*) FROM saved_words WHERE image_id = $1)::text AS saved_count`,
+           (SELECT COUNT(*) FROM saved_words WHERE image_id = $1)::text AS saved_count,
+           (SELECT COUNT(*) FROM moments WHERE image_url = (SELECT storage_path FROM images WHERE id = $1))::text AS snap_count,
+           (SELECT COUNT(*) FROM collections WHERE cover_image_id = $1)::text AS cover_count`,
         [imgId],
       );
 
       const colCount = parseInt(refs?.col_count ?? '0', 10);
       const savedCount = parseInt(refs?.saved_count ?? '0', 10);
 
-      if (colCount === 0 && savedCount === 0) {
+      if (colCount === 0 && savedCount === 0 && Number(refs?.snap_count ?? 0) === 0 && Number(refs?.cover_count ?? 0) === 0) {
         const img = await queryOne<{ storage_path: string }>('SELECT storage_path FROM images WHERE id = $1', [imgId]);
         if (img?.storage_path) {
           if (img.storage_path.startsWith('http')) {
@@ -79,7 +81,9 @@ export async function cleanOrphanImages(): Promise<{ deletedOrphans: number }> {
        FROM images i
        WHERE i.uploaded_at < NOW() - INTERVAL '24 hours'
          AND NOT EXISTS (SELECT 1 FROM collection_images ci WHERE ci.image_id = i.id)
-         AND NOT EXISTS (SELECT 1 FROM saved_words sw WHERE sw.image_id = i.id)`,
+         AND NOT EXISTS (SELECT 1 FROM saved_words sw WHERE sw.image_id = i.id)
+         AND NOT EXISTS (SELECT 1 FROM moments m WHERE m.image_url = i.storage_path)
+         AND NOT EXISTS (SELECT 1 FROM collections c WHERE c.cover_image_id = i.id)`,
     );
 
     if (orphanImages.length === 0) {

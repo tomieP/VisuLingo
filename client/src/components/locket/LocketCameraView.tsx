@@ -6,7 +6,7 @@ import { useDetection } from '@/hooks/useDetection';
 import { DetectionResponse } from '@/types/detection';
 import { LocketSticker } from './LocketSticker';
 import { addMoment, VocabTag, getMoments, isFakeMoment } from '@/utils/moments';
-import { getAlbums, savePhotoToAlbum, Album } from '@/utils/albums';
+import { getAlbums, syncCollectionsFromApi, savePhotoToAlbum, Album } from '@/utils/albums';
 import { CreateAlbumModal } from './CreateAlbumModal';
 import { getCurrentUser } from '@/services/authService';
 import { TAG_THEMES, TagThemeId, getActiveTagThemeId, getTagThemeById, isTagThemeUnlocked, isUserSnapBoostVip } from '@/utils/tagThemes';
@@ -29,8 +29,10 @@ export function LocketCameraView({ onMomentShared }: LocketCameraViewProps) {
   const [caption, setCaption] = useState<string>('');
   const [isSharing, setIsSharing] = useState<boolean>(false);
   const isShareInProgress = useRef(false);
+  const cameraRequestRef = useRef(0);
+  const analysisRequestRef = useRef(0);
   const [albums, setAlbums] = useState<Album[]>([]);
-  const [selectedAlbumId, setSelectedAlbumId] = useState<string>('album-workspace');
+  const [selectedAlbumId, setSelectedAlbumId] = useState<string>('');
   const [showCreateAlbum, setShowCreateAlbum] = useState<boolean>(false);
   const [selectedSnapThemeId, setSelectedSnapThemeId] = useState<TagThemeId>(getActiveTagThemeId());
   const [isTagSkinOpen, setIsTagSkinOpen] = useState<boolean>(false);
@@ -116,6 +118,7 @@ export function LocketCameraView({ onMomentShared }: LocketCameraViewProps) {
 
   useEffect(() => {
     setAlbums(getAlbums());
+    void syncCollectionsFromApi();
     const handleAlbums = () => setAlbums(getAlbums());
     const handleThemeChange = () => setSelectedSnapThemeId(getActiveTagThemeId());
 
@@ -126,6 +129,8 @@ export function LocketCameraView({ onMomentShared }: LocketCameraViewProps) {
     startLiveCamera('environment');
 
     return () => {
+      cameraRequestRef.current++;
+      analysisRequestRef.current++;
       window.removeEventListener('visulingo_albums_changed', handleAlbums);
       window.removeEventListener('visulingo_tag_theme_changed', handleThemeChange);
       if (streamRef.current) {
@@ -140,11 +145,24 @@ export function LocketCameraView({ onMomentShared }: LocketCameraViewProps) {
   const { mutate: analyzeImage, isPending: isAnalyzing } = useDetection();
 
   const handleProcessFile = (file: File) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setCameraError('Vui lòng chọn ảnh JPEG, PNG hoặc WebP.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setCameraError('Ảnh vượt quá 10 MB. Vui lòng chọn ảnh nhỏ hơn.');
+      return;
+    }
+    setCameraError(null);
+    stopLiveCamera();
+    const requestId = ++analysisRequestRef.current;
     const reader = new FileReader();
     reader.onload = (e) => {
+      if (requestId !== analysisRequestRef.current) return;
       const dataUrl = e.target?.result as string;
       setImageUrl(dataUrl);
     };
+    reader.onerror = () => setCameraError('Không thể đọc ảnh. Vui lòng chọn ảnh khác.');
     reader.readAsDataURL(file);
 
     setDetectionResult(null);
@@ -154,6 +172,7 @@ export function LocketCameraView({ onMomentShared }: LocketCameraViewProps) {
 
     analyzeImage(file, {
       onSuccess: (data) => {
+        if (requestId !== analysisRequestRef.current) return;
         setDetectionResult(data);
         const chosenTheme = getTagThemeById(selectedSnapThemeId);
         const finalThemeId: TagThemeId = isTagThemeUnlocked(chosenTheme, userStats) ? selectedSnapThemeId : 'classic';
@@ -184,8 +203,9 @@ export function LocketCameraView({ onMomentShared }: LocketCameraViewProps) {
         setOriginalTags(antiCollisionTags);
       },
       onError: (err) => {
+        if (requestId !== analysisRequestRef.current) return;
         console.error(err);
-        alert('Không thể nhận diện ảnh. Vui lòng thử lại!');
+        setCameraError('Không thể nhận diện ảnh. Hãy chọn lại ảnh hoặc thử ảnh khác.');
       },
     });
   };
@@ -198,6 +218,7 @@ export function LocketCameraView({ onMomentShared }: LocketCameraViewProps) {
   }, [selectedSnapThemeId]);
 
   const startLiveCamera = async (mode = facingMode) => {
+    const requestId = ++cameraRequestRef.current;
     try {
       setCameraError(null);
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -227,6 +248,10 @@ export function LocketCameraView({ onMomentShared }: LocketCameraViewProps) {
         });
       }
 
+      if (requestId !== cameraRequestRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       setIsLiveCamera(true);
 
@@ -235,6 +260,7 @@ export function LocketCameraView({ onMomentShared }: LocketCameraViewProps) {
         videoRef.current.play().catch(() => {});
       }
     } catch (err) {
+      if (requestId !== cameraRequestRef.current) return;
       console.warn('Live camera access error:', err);
       setCameraError('Vui lòng cho phép quyền Camera trên điện thoại để bắt đầu chụp.');
       setIsLiveCamera(false);
@@ -248,6 +274,7 @@ export function LocketCameraView({ onMomentShared }: LocketCameraViewProps) {
   };
 
   const stopLiveCamera = () => {
+    cameraRequestRef.current++;
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
@@ -297,7 +324,7 @@ export function LocketCameraView({ onMomentShared }: LocketCameraViewProps) {
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     const file = e.dataTransfer.files[0];
-    if (file && file.type.startsWith('image/')) {
+    if (file) {
       handleProcessFile(file);
     }
   };
@@ -392,13 +419,14 @@ const getMeaningForWord = (word: string) => {
     setNewTagInput('');
   };
 
-  const handleShareToFeed = () => {
+  const handleShareToFeed = async () => {
     if (!imageUrl) return;
     // Guard chống double-tap / spam bấm nút Đăng
     if (isShareInProgress.current) return;
     isShareInProgress.current = true;
     setIsSharing(true);
 
+    try {
     const chosenTheme = getTagThemeById(selectedSnapThemeId);
     const finalThemeId: TagThemeId = isTagThemeUnlocked(chosenTheme, userStats) ? selectedSnapThemeId : 'classic';
 
@@ -409,7 +437,7 @@ const getMeaningForWord = (word: string) => {
     }));
 
     const currentUser = getCurrentUser();
-    addMoment({
+    const postedMoment = await addMoment({
       author: {
         name: currentUser?.firstName ? `${currentUser.firstName} ${currentUser.lastName || ''}`.trim() : (localStorage.getItem('visulingo_display_name') || 'Bạn (Me)'),
         avatar: localStorage.getItem('visulingo_avatar') || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80',
@@ -422,7 +450,13 @@ const getMeaningForWord = (word: string) => {
     });
 
     // Save to the selected Album collection
-    savePhotoToAlbum(selectedAlbumId, imageUrl, finalVocabTags, caption.trim());
+    if (selectedAlbumId) {
+      try {
+        await savePhotoToAlbum(selectedAlbumId, imageUrl, finalVocabTags, caption.trim(), undefined, undefined, postedMoment.id);
+      } catch {
+        window.alert('Snap đã được đăng, nhưng chưa thêm vào album. Bạn có thể thêm lại trong Sổ từ.');
+      }
+    }
     incrementChallengeProgress('snap_photos', 1);
 
     // Dọn sạch trạng thái ảnh sau khi đăng thành công để không bị gửi lại
@@ -430,13 +464,20 @@ const getMeaningForWord = (word: string) => {
     setEditableTags([]);
     setDetectionResult(null);
     setCaption('');
-    setIsSharing(false);
-
     onMomentShared?.();
+    } catch {
+      setCameraError('Chưa thể đăng Snap. Kiểm tra kết nối rồi thử lại; ảnh vẫn được giữ ở đây.');
+    } finally {
+      setIsSharing(false);
+      isShareInProgress.current = false;
+    }
   };
 
   return (
     <div className="max-w-md w-full mx-auto space-y-3 pb-24 px-0.5 sm:px-0">
+      {cameraError && (imageUrl || isLiveCamera) && (
+        <p role="alert" className="rounded-2xl border border-rose-400/30 bg-rose-500/10 p-3 text-xs text-rose-200">{cameraError}</p>
+      )}
       {/* Viewfinder Window (Polaroid / Locket mobile camera style) */}
       <div
         className={`relative bg-[#161D2B] border-2 border-white/15 rounded-[32px] sm:rounded-[36px] overflow-hidden shadow-2xl w-full aspect-[3/4] max-h-[62dvh] sm:aspect-square flex flex-col items-center justify-center text-white transition-all ${
@@ -550,6 +591,7 @@ const getMeaningForWord = (word: string) => {
             <button
               type="button"
               onClick={() => {
+                analysisRequestRef.current++;
                 setImageUrl(null);
                 setDetectionResult(null);
                 setEditableTags([]);
@@ -794,6 +836,9 @@ const getMeaningForWord = (word: string) => {
             </div>
 
             <div className="flex items-center gap-2 overflow-x-auto scrollbar-none py-1">
+              <button type="button" onClick={() => setSelectedAlbumId('')} className="px-3 py-1.5 rounded-2xl text-xs whitespace-nowrap bg-white/5 border border-white/10">
+                {selectedAlbumId ? 'Không lưu vào album' : '✓ Chỉ đăng lên Feed'}
+              </button>
               {albums.map((album) => (
                 <button
                   key={album.id}

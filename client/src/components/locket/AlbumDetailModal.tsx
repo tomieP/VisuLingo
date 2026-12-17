@@ -20,17 +20,19 @@ export function AlbumDetailModal({ album, photos, isOpen, onClose, onUpdated }: 
 
   if (!isOpen || !album) return null;
 
-  const handleDeletePhoto = (photoId: string) => {
+  const handleDeletePhoto = async (photoId: string) => {
     if (window.confirm('Xóa bức ảnh này khỏi album?')) {
-      deletePhoto(photoId);
+      try { await deletePhoto(photoId, album.id); }
+      catch { window.alert('Chưa thể gỡ ảnh. Vui lòng thử lại.'); return; }
       if (selectedPhoto?.id === photoId) setSelectedPhoto(null);
       onUpdated();
     }
   };
 
-  const handleDeleteAlbum = () => {
+  const handleDeleteAlbum = async () => {
     if (window.confirm(`Xóa toàn bộ album "${album.title}" và các ảnh bên trong?`)) {
-      deleteAlbum(album.id);
+      try { await deleteAlbum(album.id); }
+      catch { window.alert('Chưa thể xóa album. Vui lòng thử lại.'); return; }
       onUpdated();
       onClose();
     }

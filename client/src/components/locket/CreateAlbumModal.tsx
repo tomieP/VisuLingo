@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { X, Sparkles, FolderPlus } from 'lucide-react';
 import { createAlbum } from '@/utils/albums';
 
@@ -14,18 +14,30 @@ export function CreateAlbumModal({ isOpen, onClose, onCreated }: CreateAlbumModa
   const [title, setTitle] = useState('');
   const [emoji, setEmoji] = useState('💻');
   const [description, setDescription] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState('');
+  const saving = useRef(false);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
-
-    const newAlbum = await createAlbum(title, emoji, description);
-    setTitle('');
-    setDescription('');
-    onCreated(newAlbum.id);
-    onClose();
+    if (!title.trim() || saving.current) return;
+    saving.current = true;
+    setIsSaving(true);
+    setError('');
+    try {
+      const newAlbum = await createAlbum(title, emoji, description);
+      setTitle('');
+      setDescription('');
+      onCreated(newAlbum.id);
+      onClose();
+    } catch (err: any) {
+      setError(err.response?.data?.message || err.message || 'Chưa thể tạo album. Vui lòng thử lại.');
+    } finally {
+      saving.current = false;
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -101,9 +113,11 @@ export function CreateAlbumModal({ isOpen, onClose, onCreated }: CreateAlbumModa
             />
           </div>
 
+          {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
           {/* Submit */}
           <button
             type="submit"
+            disabled={isSaving}
             className="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-500 text-slate-950 font-extrabold text-xs shadow-xl shadow-amber-400/20 hover:scale-[1.02] transition-all flex items-center justify-center gap-2 pt-3"
           >
             <Sparkles className="w-4 h-4 fill-slate-950" />

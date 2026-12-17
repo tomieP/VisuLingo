@@ -4,7 +4,8 @@ import * as momentService from '../services/momentService';
 export async function getMoments(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const limit = parseInt(req.query.limit as string, 10) || 50;
-    const moments = await momentService.listMoments(limit);
+    const offset = Math.max(0, parseInt(req.query.offset as string, 10) || 0);
+    const moments = await momentService.listMoments(limit, offset);
     res.status(200).json({ moments });
   } catch (error) {
     next(error);

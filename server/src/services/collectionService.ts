@@ -1,4 +1,4 @@
-import { query, queryOne } from '../config/database';
+import pool, { query, queryOne } from '../config/database';
 import { cloudinaryAdapter } from '../adapters/CloudinaryAdapter';
 import logger from '../utils/logger';
 import fs from 'node:fs';
@@ -68,19 +68,20 @@ export async function listCollections(userId: string): Promise<CollectionSummary
   const rows = await query<any>(
     `SELECT c.id, c.user_id, c.name, c.theme, c.description, c.is_public, c.cover_image_id,
             c.created_at, c.updated_at,
-            COUNT(ci.image_id)::int AS image_count,
+            COUNT(owned.id)::int AS image_count,
             COALESCE(
               cov.storage_path,
               (SELECT i2.storage_path
                FROM collection_images ci2
                JOIN images i2 ON ci2.image_id = i2.id
-               WHERE ci2.collection_id = c.id
+               WHERE ci2.collection_id = c.id AND i2.user_id = c.user_id
                ORDER BY ci2.added_at DESC
                LIMIT 1)
             ) AS cover_image_url
      FROM collections c
      LEFT JOIN collection_images ci ON c.id = ci.collection_id
-     LEFT JOIN images cov ON c.cover_image_id = cov.id
+     LEFT JOIN images owned ON ci.image_id = owned.id AND owned.user_id = c.user_id
+     LEFT JOIN images cov ON c.cover_image_id = cov.id AND cov.user_id = c.user_id
      WHERE c.user_id = $1
      GROUP BY c.id, cov.storage_path
      ORDER BY c.created_at DESC`,
@@ -142,8 +143,9 @@ export async function createCollection(
   // 3. Kiểm tra coverImageId nếu truyền vào
   let validCoverId: string | null = null;
   if (data.coverImageId && UUID_REGEX.test(data.coverImageId)) {
-    const img = await queryOne<{ id: string }>('SELECT id FROM images WHERE id = $1', [data.coverImageId]);
-    if (img) validCoverId = img.id;
+    const img = await queryOne<{ id: string }>('SELECT id FROM images WHERE id = $1 AND user_id = $2', [data.coverImageId, userId]);
+    if (!img) throw applicationError('Không tìm thấy ảnh của bạn', 404, 'IMAGE_NOT_FOUND');
+    validCoverId = img.id;
   }
 
   const row = await queryOne<any>(
@@ -192,7 +194,7 @@ export async function getCollection(userId: string, collectionId: string): Promi
             c.created_at, c.updated_at,
             cov.storage_path AS cover_image_url
      FROM collections c
-     LEFT JOIN images cov ON c.cover_image_id = cov.id
+     LEFT JOIN images cov ON c.cover_image_id = cov.id AND cov.user_id = c.user_id
      WHERE c.id = $1`,
     [collectionId],
   );
@@ -207,9 +209,9 @@ export async function getCollection(userId: string, collectionId: string): Promi
             i.file_size_bytes, i.width_px, i.height_px, ci.added_at
      FROM collection_images ci
      JOIN images i ON ci.image_id = i.id
-     WHERE ci.collection_id = $1
+     WHERE ci.collection_id = $1 AND i.user_id = $2
      ORDER BY ci.added_at DESC`,
-    [collectionId],
+    [collectionId, col.user_id],
   );
 
   // Lấy detected objects cho tất cả ảnh
@@ -319,8 +321,9 @@ export async function updateCollection(
     if (data.coverImageId === null) {
       updatedCoverId = null;
     } else if (UUID_REGEX.test(data.coverImageId)) {
-      const img = await queryOne<{ id: string }>('SELECT id FROM images WHERE id = $1', [data.coverImageId]);
-      if (img) updatedCoverId = img.id;
+      const img = await queryOne<{ id: string }>('SELECT id FROM images WHERE id = $1 AND user_id = $2', [data.coverImageId, userId]);
+      if (!img) throw applicationError('Không tìm thấy ảnh của bạn', 404, 'IMAGE_NOT_FOUND');
+      updatedCoverId = img.id;
     }
   }
 
@@ -354,21 +357,24 @@ export async function updateCollection(
 /**
  * Helper: dọn dẹp các ảnh không còn thuộc bộ sưu tập nào và không thuộc saved_words
  */
-async function cleanupOrphanImages(imageIds: string[]): Promise<void> {
+async function cleanupOrphanImages(imageIds: string[], userId: string): Promise<void> {
   for (const imgId of imageIds) {
     try {
-      const refs = await queryOne<{ col_count: string; saved_count: string }>(
+      const refs = await queryOne<{ col_count: string; saved_count: string; snap_count: string; cover_count: string }>(
         `SELECT
           (SELECT COUNT(*) FROM collection_images WHERE image_id = $1)::text AS col_count,
-          (SELECT COUNT(*) FROM saved_words WHERE image_id = $1)::text AS saved_count`,
+          (SELECT COUNT(*) FROM saved_words WHERE image_id = $1)::text AS saved_count,
+          (SELECT COUNT(*) FROM moments WHERE image_url = (SELECT storage_path FROM images WHERE id = $1))::text AS snap_count,
+          (SELECT COUNT(*) FROM collections WHERE cover_image_id = $1)::text AS cover_count`,
         [imgId],
       );
 
       const colCount = parseInt(refs?.col_count ?? '0', 10);
       const savedCount = parseInt(refs?.saved_count ?? '0', 10);
 
-      if (colCount === 0 && savedCount === 0) {
-        const img = await queryOne<{ storage_path: string }>('SELECT storage_path FROM images WHERE id = $1', [imgId]);
+      if (colCount === 0 && savedCount === 0 && Number(refs?.snap_count ?? 0) === 0 && Number(refs?.cover_count ?? 0) === 0) {
+        const img = await queryOne<{ storage_path: string }>('SELECT storage_path FROM images WHERE id = $1 AND user_id = $2', [imgId, userId]);
+        if (!img) continue;
         if (img?.storage_path) {
           if (img.storage_path.startsWith('http')) {
             try {
@@ -421,7 +427,7 @@ export async function deleteCollection(userId: string, collectionId: string): Pr
 
   // Dọn dẹp ảnh mồ côi
   if (imageIds.length > 0) {
-    await cleanupOrphanImages(imageIds);
+    await cleanupOrphanImages(imageIds, userId);
   }
 }
 
@@ -435,106 +441,97 @@ export async function addImageToCollection(
   collectionId: string,
   analysisId?: string,
   imageId?: string,
+  momentId?: string,
 ): Promise<{ message: string; imageId: string; collectionId: string }> {
   if (!UUID_REGEX.test(collectionId)) {
     throw applicationError('Không tìm thấy bộ sưu tập', 404, 'COLLECTION_NOT_FOUND');
   }
 
-  // 1. Kiểm tra quyền sở hữu bộ sưu tập
-  const col = await queryOne<{ id: string }>(
-    'SELECT id FROM collections WHERE id = $1 AND user_id = $2',
-    [collectionId, userId],
-  );
-  if (!col) {
-    throw applicationError('Không tìm thấy bộ sưu tập', 404, 'COLLECTION_NOT_FOUND');
-  }
-
-  // 2. Giới hạn max 50 ảnh/bộ
-  const countRow = await queryOne<{ count: string }>(
-    'SELECT COUNT(*)::text AS count FROM collection_images WHERE collection_id = $1',
-    [collectionId],
-  );
-  const currentImagesCount = parseInt(countRow?.count ?? '0', 10);
-  if (currentImagesCount >= 50) {
-    throw applicationError('Bộ sưu tập đã đạt giới hạn tối đa 50 ảnh', 400, 'COLLECTION_IMAGE_LIMIT_EXCEEDED');
-  }
-
+  // Use one connection: pool.query('BEGIN') does not bind subsequent queries.
+  const client = await pool.connect();
   let resolvedImageId = imageId;
-
-  // 3. Phân tích analysisId nếu có (hạn 30 phút trong analysis_sessions)
-  if (analysisId) {
-    const session = await queryOne<{ id: string; image_id: string; started_at: Date }>(
-      `SELECT id, image_id, started_at
-       FROM analysis_sessions
-       WHERE (id = $1 OR image_id = $1)
-       ORDER BY started_at DESC
-       LIMIT 1`,
-      [analysisId],
-    );
-
-    if (!session) {
-      throw applicationError('Phiên phân tích không tồn tại', 404, 'ANALYSIS_NOT_FOUND');
-    }
-
-    const sessionAgeMs = Date.now() - new Date(session.started_at).getTime();
-    const thirtyMinutesMs = 30 * 60 * 1000;
-    if (sessionAgeMs > thirtyMinutesMs) {
-      throw applicationError(
-        'Phiên phân tích đã hết hạn (tối đa 30 phút)',
-        410,
-        'ANALYSIS_EXPIRED',
-      );
-    }
-
-    resolvedImageId = session.image_id;
-  }
-
-  if (!resolvedImageId || !UUID_REGEX.test(resolvedImageId)) {
-    throw applicationError('Yêu cầu analysisId hoặc imageId hợp lệ', 400, 'VALIDATION_ERROR');
-  }
-
-  // 4. Kiểm tra ảnh tồn tại trong CSDL
-  const imgRow = await queryOne<{ id: string }>(
-    'SELECT id FROM images WHERE id = $1',
-    [resolvedImageId],
-  );
-  if (!imgRow) {
-    throw applicationError('Không tìm thấy ảnh', 404, 'IMAGE_NOT_FOUND');
-  }
-
-  // 5. Kiểm tra ảnh đã có trong bộ sưu tập này chưa
-  const alreadyInCol = await queryOne<{ id: string }>(
-    'SELECT id FROM collection_images WHERE collection_id = $1 AND image_id = $2',
-    [collectionId, resolvedImageId],
-  );
-  if (alreadyInCol) {
-    throw applicationError('Ảnh này đã có trong bộ sưu tập', 409, 'IMAGE_ALREADY_IN_COLLECTION');
-  }
-
-  // 6. Thực thi SQL Transaction
-  await query('BEGIN');
   try {
-    // Gắn quyền sở hữu ảnh cho user nếu chưa có
-    await query('UPDATE images SET user_id = $1 WHERE id = $2 AND user_id IS NULL', [userId, resolvedImageId]);
+    await client.query('BEGIN');
+    const col = await client.query(
+      'SELECT id FROM collections WHERE id = $1 AND user_id = $2 FOR UPDATE',
+      [collectionId, userId],
+    );
+    if (!col.rows[0]) throw applicationError('Không tìm thấy bộ sưu tập', 404, 'COLLECTION_NOT_FOUND');
 
-    // Thêm vào collection_images
-    await query(
+    if (momentId) {
+      if (!UUID_REGEX.test(momentId)) throw applicationError('Snap không hợp lệ', 400, 'VALIDATION_ERROR');
+      // Resolve the URL on the server; never trust a URL/author supplied by the browser.
+      const snap = await client.query(
+        'SELECT id, image_url FROM moments WHERE id = $1 AND user_id = $2 FOR SHARE',
+        [momentId, userId],
+      );
+      if (!snap.rows[0]) throw applicationError('Không tìm thấy Snap của bạn', 404, 'MOMENT_NOT_FOUND');
+      const imageUrl: string = snap.rows[0].image_url;
+      const existing = await client.query(
+        'SELECT id FROM images WHERE user_id = $1 AND storage_path = $2 LIMIT 1', [userId, imageUrl],
+      );
+      if (existing.rows[0]) {
+        resolvedImageId = existing.rows[0].id;
+      } else {
+        const dataMime = /^data:(image\/(?:jpeg|png|webp));base64,/i.exec(imageUrl);
+        if (!dataMime && !/^https?:\/\//i.test(imageUrl)) {
+          throw applicationError('Ảnh Snap không hợp lệ', 400, 'VALIDATION_ERROR');
+        }
+        const created = await client.query(
+          `INSERT INTO images (user_id, original_filename, storage_path, mime_type, file_size_bytes)
+           VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+          [userId, `snap-${momentId}`, imageUrl, dataMime?.[1] || 'application/octet-stream',
+            dataMime ? Buffer.byteLength(imageUrl.slice(dataMime[0].length), 'base64') : 0],
+        );
+        resolvedImageId = created.rows[0].id;
+      }
+    } else if (analysisId) {
+      if (!UUID_REGEX.test(analysisId)) throw applicationError('Phiên phân tích không hợp lệ', 400, 'VALIDATION_ERROR');
+      const result = await client.query(
+        `SELECT image_id, started_at FROM analysis_sessions
+         WHERE (id = $1 OR image_id = $1) AND user_id = $2 ORDER BY started_at DESC LIMIT 1`,
+        [analysisId, userId],
+      );
+      const session = result.rows[0];
+      if (!session) throw applicationError('Không tìm thấy phiên phân tích của bạn', 404, 'ANALYSIS_NOT_FOUND');
+      if (Date.now() - new Date(session.started_at).getTime() > 30 * 60 * 1000) {
+        throw applicationError('Phiên phân tích đã hết hạn (tối đa 30 phút)', 410, 'ANALYSIS_EXPIRED');
+      }
+      resolvedImageId = session.image_id;
+    }
+
+    if (!resolvedImageId || !UUID_REGEX.test(resolvedImageId)) {
+      throw applicationError('Yêu cầu Snap, ảnh hoặc phiên phân tích hợp lệ', 400, 'VALIDATION_ERROR');
+    }
+    const img = await client.query(
+      'SELECT id FROM images WHERE id = $1 AND user_id = $2 FOR SHARE', [resolvedImageId, userId],
+    );
+    // Includes unowned/guest images: do not claim them just by knowing their ID.
+    if (!img.rows[0]) throw applicationError('Không tìm thấy ảnh của bạn', 404, 'IMAGE_NOT_FOUND');
+    const duplicate = await client.query(
+      'SELECT id FROM collection_images WHERE collection_id = $1 AND image_id = $2', [collectionId, resolvedImageId],
+    );
+    if (duplicate.rows[0]) throw applicationError('Ảnh này đã có trong bộ sưu tập', 409, 'IMAGE_ALREADY_IN_COLLECTION');
+    const count = await client.query('SELECT COUNT(*)::int AS count FROM collection_images WHERE collection_id = $1', [collectionId]);
+    if (Number(count.rows[0].count) >= 50) {
+      throw applicationError('Bộ sưu tập đã đạt giới hạn tối đa 50 ảnh', 400, 'COLLECTION_IMAGE_LIMIT_EXCEEDED');
+    }
+    await client.query(
       'INSERT INTO collection_images (collection_id, image_id, added_at) VALUES ($1, $2, NOW())',
       [collectionId, resolvedImageId],
     );
-
-    // Cập nhật updated_at cho collection
-    await query('UPDATE collections SET updated_at = NOW() WHERE id = $1', [collectionId]);
-
-    await query('COMMIT');
+    await client.query('UPDATE collections SET updated_at = NOW() WHERE id = $1', [collectionId]);
+    await client.query('COMMIT');
   } catch (err) {
-    await query('ROLLBACK');
+    await client.query('ROLLBACK');
     throw err;
+  } finally {
+    client.release();
   }
 
   return {
     message: 'Đã thêm ảnh vào bộ sưu tập thành công',
-    imageId: resolvedImageId,
+    imageId: resolvedImageId!,
     collectionId,
   };
 }
@@ -575,7 +572,7 @@ export async function removeImageFromCollection(
   await query('UPDATE collections SET updated_at = NOW() WHERE id = $1', [collectionId]);
 
   // Kiểm tra và dọn dẹp ảnh mồ côi
-  await cleanupOrphanImages([imageId]);
+  await cleanupOrphanImages([imageId], userId);
 
   return { message: 'Đã gỡ ảnh khỏi bộ sưu tập' };
 }
@@ -592,8 +589,8 @@ export async function getCollectionVocabulary(
     throw applicationError('Không tìm thấy bộ sưu tập', 404, 'COLLECTION_NOT_FOUND');
   }
 
-  const col = await queryOne<{ id: string }>(
-    'SELECT id FROM collections WHERE id = $1 AND (user_id = $2 OR is_public = true)',
+  const col = await queryOne<{ id: string; user_id: string }>(
+    'SELECT id, user_id FROM collections WHERE id = $1 AND (user_id = $2 OR is_public = true)',
     [collectionId, userId],
   );
   if (!col) {
@@ -608,12 +605,13 @@ export async function getCollectionVocabulary(
             v.ipa,
             v.example_sentence
      FROM collection_images ci
+     JOIN images i ON ci.image_id = i.id AND i.user_id = $2
      JOIN detected_objects do ON ci.image_id = do.image_id
      LEFT JOIN vocabularies v ON lower(v.word) = lower(do.label)
      WHERE ci.collection_id = $1
      GROUP BY lower(do.label), v.id, v.meaning_vi, v.ipa, v.example_sentence
      ORDER BY occurrences DESC, lower(do.label) ASC`,
-    [collectionId],
+    [collectionId, col.user_id],
   );
 
   const totalWords = rows.reduce((acc, r) => acc + (parseInt(r.occurrences, 10) || 0), 0);

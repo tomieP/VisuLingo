@@ -48,7 +48,7 @@ export const apiLimiter = rateLimit({
  */
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isDev ? 100000 : 500,
+  max: isDev ? 100000 : 30,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -58,4 +58,12 @@ export const authLimiter = rateLimit({
   },
   skip: () => isDev,
   keyGenerator: (req) => req.ip || 'unknown',
+});
+
+export const passwordResetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isDev ? 100000 : 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { code: 'RATE_LIMITED', message: 'Quá nhiều yêu cầu khôi phục. Vui lòng thử lại sau.', retryable: true },
 });

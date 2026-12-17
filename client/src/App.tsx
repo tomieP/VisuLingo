@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { getCurrentUser } from '@/services/authService';
 import { fetchServerTime } from '@/utils/authoritativeTime';
@@ -16,6 +16,7 @@ const AdminPage = lazy(() => import('@/pages/AdminPage'));
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState(getCurrentUser());
+  const location = useLocation();
 
   useEffect(() => {
     const handleAuthChange = () => setUser(getCurrentUser());
@@ -24,7 +25,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }, []);
 
   if (!user) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
   }
   return <>{children}</>;
 }

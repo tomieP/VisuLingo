@@ -12,14 +12,48 @@ import {
   Heart,
   Tag,
   Check,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { VisuLingoLogo } from '@/components/common/VisuLingoLogo';
 import { LocketBottomBar } from '@/components/locket/LocketBottomBar';
 import { speakWord } from '@/utils/speech';
 import { saveWord, getSavedWords } from '@/utils/storage';
 import { getMoments, reactToMoment, MomentPost, syncCloudMoments } from '@/utils/moments';
+import { LocketSticker } from '@/components/locket/LocketSticker';
+import { resolveStickerOverlaps } from '@/utils/stickerLayout';
+import { enrichVocabTag } from '@/utils/dictionary';
 
 type SortFilter = 'latest' | 'popular' | 'words';
+
+function ExploreSnapPhoto({ moment }: { moment: MomentPost }) {
+  const [showLabels, setShowLabels] = useState(true);
+  const [activeWordId, setActiveWordId] = useState<string | null>(null);
+  const tags = useMemo(() => resolveStickerOverlaps(moment.vocabTags || []), [moment.vocabTags]);
+  return (
+    <div role="group" aria-label="Ảnh Snap với nhãn từ vựng" className="relative rounded-2xl overflow-hidden aspect-[4/3] bg-black">
+      <img src={moment.imageUrl} alt={moment.caption || 'Snap photo'} className="w-full h-full object-cover" />
+      {showLabels && tags.map((rawTag) => {
+        const tag = enrichVocabTag(rawTag);
+        return <LocketSticker key={tag.id} word={tag.word} meaningVi={tag.meaningVi}
+          ipa={tag.ipa} example={tag.example} x={tag.x} y={tag.y}
+          themeId={tag.themeId || moment.tagThemeId || 'classic'} isFrozen={true}
+          isSelected={activeWordId === tag.id} onSelect={() => setActiveWordId(tag.id)} />;
+      })}
+      {tags.length > 0 && <>
+        <div className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-[10px] font-black text-amber-300 flex items-center gap-1 shadow-md pointer-events-none">
+          <Sparkles className="w-3 h-3 text-amber-400" /><span>{tags.length} từ vựng</span>
+        </div>
+        <button type="button" onClick={() => { setShowLabels(!showLabels); setActiveWordId(null); }}
+          aria-label={showLabels ? 'Ẩn nhãn từ vựng' : 'Hiện nhãn từ vựng'} aria-pressed={showLabels}
+          className="absolute bottom-2.5 right-2.5 z-30 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-amber-400/40 text-amber-300 shadow-md flex items-center gap-1.5">
+          {showLabels ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+          <span className="text-[10px] font-bold">{showLabels ? 'Ẩn nhãn' : 'Hiện nhãn'}</span>
+        </button>
+      </>}
+    </div>
+  );
+}
 
 function ExplorePage() {
   const [searchQuery, setSearchQuery] = useState('');
@@ -358,21 +392,7 @@ function ExplorePage() {
                   </div>
 
                   {/* Photo Container */}
-                  <div className="relative rounded-2xl overflow-hidden aspect-4/3 bg-black">
-                    <img
-                      src={moment.imageUrl}
-                      alt={moment.caption || 'Snap photo'}
-                      className="w-full h-full object-cover"
-                    />
-
-                    {/* Quick Vocab Pill Badge Counter */}
-                    {hasTags && (
-                      <div className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-[10px] font-black text-amber-300 flex items-center gap-1 shadow-md">
-                        <Sparkles className="w-3 h-3 text-amber-400" />
-                        <span>{moment.vocabTags.length} từ vựng</span>
-                      </div>
-                    )}
-                  </div>
+                  <ExploreSnapPhoto moment={moment} />
 
                   {/* Caption */}
                   {moment.caption && (

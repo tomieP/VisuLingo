@@ -119,6 +119,8 @@ export function LocketSticker({
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
+    // Read-only stickers open through onClick; avoid toggling twice per tap.
+    if (!isDraggable) return;
     if (isDraggable) {
       try {
         (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);

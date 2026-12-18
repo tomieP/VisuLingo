@@ -1,11 +1,23 @@
 import { Request, Response, NextFunction } from 'express';
 import * as authService from '../services/authService';
+import * as profileService from '../services/profileService';
+
+export async function updateProfile(req: Request,res: Response,next: NextFunction): Promise<void> {
+  try { res.status(200).json(await profileService.updateProfile(req.user!.userId, req.body || {})); }
+  catch(err) { next(err); }
+}
+export async function publicProfiles(req: Request,res: Response,next: NextFunction): Promise<void> {
+  try {
+    const ids = typeof req.query.ids === 'string' ? req.query.ids.split(',').filter(Boolean) : [];
+    res.status(200).json({users:await profileService.getPublicProfiles(ids)});
+  } catch(err) { next(err); }
+}
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function register(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const { email, password, displayName } = req.body as Record<string, unknown>;
+    const { email, password, displayName, username } = req.body as Record<string, unknown>;
 
     if (typeof email !== 'string' || !EMAIL_REGEX.test(email.trim())) {
       res.status(400).json({ code: 'VALIDATION_ERROR', message: 'Email không hợp lệ', retryable: false });
@@ -20,6 +32,7 @@ export async function register(req: Request, res: Response, next: NextFunction):
       email as string,
       password as string,
       typeof displayName === 'string' ? displayName : undefined,
+      typeof username === 'string' ? username : undefined,
     );
     res.status(201).json(result);
   } catch (error) {

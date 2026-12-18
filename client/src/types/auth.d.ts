@@ -4,6 +4,11 @@ export interface User {
   firstName?: string;
   lastName?: string;
   username?: string;
+  avatarUrl?: string | null;
+  bio?: string;
+  dailyGoal?: number;
+  voiceAccent?: 'en-US' | 'en-GB';
+  profileVersion?: number;
   role: 'user' | 'admin';
 }
 

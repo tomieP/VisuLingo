@@ -1,4 +1,6 @@
 import { VocabTag } from './moments';
+import api from '@/services/api';
+import { getCurrentUser } from '@/services/authService';
 
 export interface FriendSnapPhoto {
   id: string;
@@ -31,6 +33,33 @@ export interface FriendProfile {
 }
 
 const FRIENDS_KEY = 'visulingo_friends_data';
+let profileSync: Promise<void> | null = null;
+export function syncFriendProfilesFromApi(): Promise<void> {
+  if(profileSync)return profileSync;
+  const userId=getCurrentUser()?.id;
+  const token=localStorage.getItem('visulingo_token');
+  if(!userId || !token)return Promise.resolve();
+  profileSync=(async()=>{
+    const ids=getFriends().map(f=>f.id.replace(/^friend-/,''))
+      .filter(id=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id));
+    const profiles:any[]=[];
+    for(let offset=0;offset<ids.length;offset+=100){
+      const res=await api.get('/auth/users/profiles',{params:{ids:ids.slice(offset,offset+100).join(',')}});
+      profiles.push(...(res.data.users || []));
+    }
+    if(getCurrentUser()?.id!==userId || localStorage.getItem('visulingo_token')!==token)return;
+    const before=getFriends();
+    const after=before.map(friend=>{
+      const p=profiles.find(p=>p.id===friend.id.replace(/^friend-/,''));
+      return p ? {...friend,name:p.displayName || friend.name,username:p.username ? '@'+p.username : friend.username,
+        avatar:p.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80',bio:p.bio || ''} : friend;
+    });
+    if(JSON.stringify(before)!==JSON.stringify(after)){
+      localStorage.setItem(FRIENDS_KEY,JSON.stringify(after));window.dispatchEvent(new Event('visulingo_friends_changed'));
+    }
+  })().finally(()=>{profileSync=null;});
+  return profileSync;
+}
 
 const BANNED_FRIEND_IDS = new Set([
   'friend-1',

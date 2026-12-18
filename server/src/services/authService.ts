@@ -7,6 +7,7 @@ import { query, queryOne } from '../config/database';
 import { env } from '../config/env';
 import { Role } from '../config/constants';
 import logger from '../utils/logger';
+import { PROFILE_COLUMNS, ProfileRowFields, profileFields, validateProfilePatch } from './profileService';
 
 const SALT_ROUNDS = 10;
 
@@ -15,6 +16,12 @@ export interface PublicUser {
   email: string;
   displayName: string | null;
   role: Role;
+  avatarUrl?: string | null;
+  username?: string | null;
+  bio?: string;
+  dailyGoal?: number;
+  voiceAccent?: string;
+  profileVersion?: number;
 }
 
 export interface AuthResult {
@@ -22,7 +29,7 @@ export interface AuthResult {
   user: PublicUser;
 }
 
-interface UserRow {
+interface UserRow extends ProfileRowFields {
   id: string;
   email: string;
   password_hash: string;
@@ -33,7 +40,7 @@ interface UserRow {
   last_login_at: Date | null;
 }
 
-export interface UserProfile {
+export interface UserProfile extends ReturnType<typeof profileFields> {
   id: string;
   email: string;
   displayName: string | null;
@@ -107,12 +114,13 @@ function applicationError(message: string, statusCode: number, code: string, ret
   return err;
 }
 
-function toPublicUser(row: Pick<UserRow, 'id' | 'email' | 'display_name' | 'role'>): PublicUser {
+function toPublicUser(row: Pick<UserRow, 'id' | 'email' | 'display_name' | 'role'> & ProfileRowFields): PublicUser {
   return {
     id: row.id,
     email: row.email,
     displayName: row.display_name,
     role: row.role,
+    ...profileFields(row),
   };
 }
 
@@ -125,6 +133,7 @@ function toProfile(row: UserRow): UserProfile {
     status: row.status,
     createdAt: new Date(row.created_at).toISOString(),
     lastLoginAt: row.last_login_at ? new Date(row.last_login_at).toISOString() : null,
+    ...profileFields(row),
   };
 }
 
@@ -136,20 +145,25 @@ function generateToken(user: PublicUser): string {
   );
 }
 
-export async function register(email: string, password: string, displayName?: string): Promise<{ message: string; user: PublicUser }> {
+export async function register(email: string, password: string, displayName?: string, username?: string): Promise<{ message: string; user: PublicUser }> {
   const normalizedEmail = email.trim().toLowerCase();
+  const cleanUsername = username ? validateProfilePatch({username}).username : null;
+  const cleanDisplayName = displayName ? validateProfilePatch({displayName}).display_name : null;
   const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
   try {
-    const row = await queryOne<Pick<UserRow, 'id' | 'email' | 'display_name' | 'role'>>(
-      `INSERT INTO users (email, password_hash, display_name, role, status)
-       VALUES ($1, $2, $3, 'user', 'active')
-       RETURNING id, email, display_name, role`,
-      [normalizedEmail, passwordHash, displayName?.trim() || null],
+    const row = await queryOne<Pick<UserRow, 'id' | 'email' | 'display_name' | 'role'> & ProfileRowFields>(
+      `INSERT INTO users (email, password_hash, display_name, role, status, username)
+       VALUES ($1, $2, $3, 'user', 'active', $4)
+       RETURNING id, email, display_name, role, ${PROFILE_COLUMNS}`,
+      [normalizedEmail, passwordHash, cleanDisplayName, cleanUsername],
     );
     if (!row) throw applicationError('Không thể tạo tài khoản', 500, 'INTERNAL_ERROR');
     return { message: 'Đăng ký tài khoản thành công', user: toPublicUser(row) };
   } catch (error: any) {
-    if (error?.code === '23505') throw applicationError('Email đã được đăng ký', 409, 'EMAIL_EXISTS');
+    if (error?.code === '23505') {
+      if (error.constraint === 'idx_users_username_unique') throw applicationError('Username đã được sử dụng', 409, 'USERNAME_EXISTS');
+      throw applicationError('Email đã được đăng ký', 409, 'EMAIL_EXISTS');
+    }
     throw error;
   }
 }
@@ -158,7 +172,7 @@ export async function login(email: string, password: string): Promise<AuthResult
   const normalizedEmail = email.trim().toLowerCase();
   let row: UserRow | null = null;
   row = await queryOne<UserRow>(
-      `SELECT id, email, password_hash, display_name, role, status, created_at, last_login_at
+      `SELECT id, email, password_hash, display_name, role, status, created_at, last_login_at, ${PROFILE_COLUMNS}
        FROM users WHERE lower(email) = $1`,
       [normalizedEmail],
     );
@@ -233,7 +247,7 @@ export async function resetPassword(email: string, code: string, newPassword: st
 
 export async function getCurrentUser(userId: string): Promise<UserProfile> {
     const row = await queryOne<UserRow>(
-      `SELECT id, email, password_hash, display_name, role, status, created_at, last_login_at
+      `SELECT id, email, password_hash, display_name, role, status, created_at, last_login_at, ${PROFILE_COLUMNS}
        FROM users WHERE id = $1`,
       [userId],
     );
@@ -345,26 +359,28 @@ export async function recordUserStreak(userId: string): Promise<StreakResult> {
   return { streak: 1, isNewStreakDay: true, lastActiveDate: serverDate, serverDate };
 }
 
-export async function searchUsers(q: string): Promise<{ id: string; displayName: string | null; tagName: string; role: string }[]> {
+export async function searchUsers(q: string): Promise<{ id: string; displayName: string | null; tagName: string; role: string; avatarUrl: string | null; bio: string }[]> {
   const clean = q.trim();
   if (!clean) return [];
   const term = `%${clean.replace(/^@+/, '')}%`;
-    const rows = await query<{ id: string; email: string; display_name: string | null; role: Role }>(
-      `SELECT id, email, display_name, role
+    const rows = await query<{ id: string; email: string; display_name: string | null; role: Role; username: string | null; avatar_url: string | null; bio: string }>(
+      `SELECT id, email, display_name, role, username, avatar_url, bio
        FROM users
        WHERE status = 'active'
-         AND (LOWER(email) LIKE LOWER($1) OR LOWER(display_name) LIKE LOWER($1))
+         AND (LOWER(email) LIKE LOWER($1) OR LOWER(display_name) LIKE LOWER($1) OR LOWER(username) LIKE LOWER($1))
        ORDER BY created_at DESC
        LIMIT 10`,
       [term]
     );
     return rows.map((r) => {
-      const handle = r.email.split('@')[0].toLowerCase().replace(/[^a-z0-9_.]/g, '');
+      const handle = r.username || r.email.split('@')[0].toLowerCase().replace(/[^a-z0-9_.]/g, '');
       return {
         id: r.id,
         displayName: r.display_name || handle,
         tagName: `@${handle}`,
         role: r.role,
+        avatarUrl: r.avatar_url,
+        bio: r.bio,
       };
     });
 }

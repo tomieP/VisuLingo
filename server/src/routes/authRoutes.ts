@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { register, login, resetPasswordController, requestPasswordResetController, getProfile, getServerTime, getStreak, recordStreak, searchUsersController } from '../controllers/authController';
 import { authenticateJwt } from '../middlewares/authMiddleware';
 import { authLimiter, passwordResetLimiter } from '../middlewares/rateLimiter';
+import { updateProfile, publicProfiles } from '../controllers/authController';
 
 const router = Router();
 
@@ -16,6 +17,8 @@ router.post('/reset-password', passwordResetLimiter, resetPasswordController);
 // Protected routes (require valid JWT)
 router.get('/me', authenticateJwt, getProfile);
 router.get('/profile', authenticateJwt, getProfile);
+router.patch('/profile', authenticateJwt, updateProfile);
+router.get('/users/profiles', authenticateJwt, publicProfiles);
 router.get('/streak', authenticateJwt, getStreak);
 router.post('/streak', authenticateJwt, recordStreak);
 

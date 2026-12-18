@@ -960,11 +960,13 @@ export function LocketPocketView({ initialSubTab = 'albums' }: LocketPocketViewP
               </button>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   if (tagInput.trim()) {
-                    const saved = setUserUsername(tagInput);
-                    setUserTag(saved);
-                    setIsEditingTag(false);
+                    try {
+                      const saved = await setUserUsername(tagInput);
+                      setUserTag(saved);
+                      setIsEditingTag(false);
+                    } catch(err: any) { window.alert(err.response?.data?.message || err.message || 'Chưa lưu được username.'); }
                   }
                 }}
                 className="flex-1 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black cursor-pointer shadow-md shadow-amber-400/20"

@@ -17,7 +17,8 @@ import {
 } from 'lucide-react';
 import { TagSkinModal } from '@/components/locket/TagSkinModal';
 import { getActiveTagTheme } from '@/utils/tagThemes';
-import { getCurrentUser, updateCurrentUser, logoutUser } from '@/services/authService';
+import { getCurrentUser, saveProfile, syncProfileFromApi, logoutUser, ProfilePatch } from '@/services/authService';
+import { prepareAvatar } from '@/utils/avatarUpload';
 import { clearSavedWords, getSavedWords } from '@/utils/storage';
 
 const AVATAR_OPTIONS = [
@@ -46,47 +47,50 @@ function SettingsPage() {
   const [savedToast, setSavedToast] = useState(false);
   const [isTagSkinOpen, setIsTagSkinOpen] = useState(false);
   const avatarFileRef = useRef<HTMLInputElement>(null);
+  const dirty = useRef(new Set<keyof ProfilePatch>());
+  const saving = useRef(false);
+  const [isSaving,setIsSaving]=useState(false);
+  const [profileError,setProfileError]=useState('');
 
-  const handleUploadCustomAvatar = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadCustomAvatar = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
-      alert('Vui lòng chọn tệp hình ảnh hợp lệ (JPEG, PNG, WebP)');
-      return;
-    }
-
-    if (file.size > 5 * 1024 * 1024) {
-      alert('Dung lượng ảnh đại diện tối đa 5MB');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      if (typeof event.target?.result === 'string') {
-        setSelectedAvatar(event.target.result);
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    try { const url=await prepareAvatar(file);dirty.current.add('avatarUrl');setSelectedAvatar(url); }
+    catch(err: any) {setProfileError(err.message);}
   };
 
   useEffect(() => {
     setCurrentUser(getCurrentUser());
     setSavedCount(getSavedWords().length);
+    const refresh=()=>{
+      const user=getCurrentUser();setCurrentUser(user);
+      if(!user)return;
+      if(!dirty.current.has('displayName'))setFirstName(user.firstName || 'Bạn');
+      if(!dirty.current.has('avatarUrl'))setSelectedAvatar(user.avatarUrl || AVATAR_OPTIONS[0]);
+      if(!dirty.current.has('dailyGoal'))setDailyGoal(String(user.dailyGoal || 10) as '5'|'10'|'20');
+      if(!dirty.current.has('voiceAccent'))setAccent(user.voiceAccent || 'en-US');
+    };
+    window.addEventListener('visulingo_profile_changed',refresh);
+    void syncProfileFromApi().catch(()=>{});
+    return ()=>window.removeEventListener('visulingo_profile_changed',refresh);
   }, []);
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateCurrentUser({ firstName });
-    localStorage.setItem('visulingo_avatar', selectedAvatar);
-    window.dispatchEvent(new Event('visulingo_avatar_changed'));
-    window.dispatchEvent(new Event('visulingo_moments_changed'));
-    localStorage.setItem('visulingo_daily_goal', dailyGoal);
-    localStorage.setItem('visulingo_voice_accent', accent);
-
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2500);
+    if(saving.current)return;
+    saving.current=true;setIsSaving(true);setProfileError('');setSavedToast(false);
+    const all: ProfilePatch={displayName:firstName,avatarUrl:selectedAvatar,dailyGoal:Number(dailyGoal),voiceAccent:accent};
+    const patch=Object.fromEntries([...dirty.current].map(key=>[key,all[key]])) as ProfilePatch;
+    try {
+      if(Object.keys(patch).length)await saveProfile(patch);
+      dirty.current.clear();
+      const user=await syncProfileFromApi();
+      if(user){setFirstName(user.firstName || 'Bạn');setSelectedAvatar(user.avatarUrl || AVATAR_OPTIONS[0]);setDailyGoal(String(user.dailyGoal || 10) as '5'|'10'|'20');setAccent(user.voiceAccent || 'en-US');}
+      setSavedToast(true);setTimeout(()=>setSavedToast(false),2500);
+    } catch(err: any) {setProfileError(err.response?.data?.message || err.message || 'Chưa lưu được hồ sơ.');}
+    finally {saving.current=false;setIsSaving(false);}
   };
 
   const handleLogout = () => {
@@ -125,6 +129,7 @@ function SettingsPage() {
 
       {/* Main Container */}
       <main className="max-w-md w-full mx-auto px-4 py-6 space-y-6 flex-1 pb-16">
+        {profileError && <p role="alert" className="text-sm text-rose-300">{profileError}</p>}
         {/* Toast confirmation */}
         {savedToast && (
           <div className="p-3 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-bold text-center animate-in fade-in">
@@ -133,6 +138,7 @@ function SettingsPage() {
         )}
 
         <form onSubmit={handleSaveProfile} className="space-y-6">
+          <fieldset disabled={isSaving} className="space-y-6">
           {/* Avatar selector section */}
           <div className="bg-[#161D2B]/90 border border-white/10 rounded-[32px] p-5 shadow-xl text-center space-y-3.5">
             <input
@@ -185,7 +191,7 @@ function SettingsPage() {
                   <button
                     key={idx}
                     type="button"
-                    onClick={() => setSelectedAvatar(imgUrl)}
+                    onClick={() => {dirty.current.add('avatarUrl');setSelectedAvatar(imgUrl);}}
                     className={`w-9 h-9 rounded-full overflow-hidden border-2 transition-all ${
                       selectedAvatar === imgUrl
                         ? 'border-amber-400 scale-110 ring-2 ring-amber-400/40'
@@ -213,7 +219,7 @@ function SettingsPage() {
               <input
                 type="text"
                 value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
+                onChange={(e) => {dirty.current.add('displayName');setFirstName(e.target.value);}}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/10 text-xs text-white focus:outline-hidden focus:border-amber-400 transition-colors"
               />
             </div>
@@ -252,7 +258,7 @@ function SettingsPage() {
                   <button
                     key={g.value}
                     type="button"
-                    onClick={() => setDailyGoal(g.value as any)}
+                    onClick={() => {dirty.current.add('dailyGoal');setDailyGoal(g.value as any);}}
                     className={`py-2 rounded-xl text-xs font-bold border transition-all ${
                       dailyGoal === g.value
                         ? 'bg-amber-400/20 border-amber-400 text-amber-300'
@@ -279,7 +285,7 @@ function SettingsPage() {
                   <button
                     key={acc.value}
                     type="button"
-                    onClick={() => setAccent(acc.value as any)}
+                    onClick={() => {dirty.current.add('voiceAccent');setAccent(acc.value as any);}}
                     className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all text-center ${
                       accent === acc.value
                         ? 'bg-amber-400/20 border-amber-400 text-amber-300'
@@ -322,11 +328,13 @@ function SettingsPage() {
           {/* Save Button */}
           <button
             type="submit"
+            disabled={isSaving}
             className="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-500 text-slate-950 font-extrabold text-xs shadow-xl shadow-amber-400/20 hover:scale-[1.02] transition-all flex items-center justify-center gap-2"
           >
             <Check className="w-4 h-4" />
             <span>Lưu tất cả thay đổi</span>
           </button>
+          </fieldset>
         </form>
 
         {/* Danger zone / Data management */}

@@ -141,7 +141,10 @@ function HomePage() {
     const handleSaved = () => setSavedCount(getSavedWords().length);
     const handleStreak = () => setUserStreak(getUserStreak());
     window.addEventListener('visulingo_streak_changed', handleStreak);
-    const handleFriends = () => setFriends(getFriends());
+    const handleFriends = () => {
+      const updated=getFriends();setFriends(updated);
+      setSelectedFriendProfile(previous=>previous ? updated.find(f=>f.id===previous.id) || previous : null);
+    };
     const handleNotifs = () => setUnreadNotifs(getUnreadNotificationsCount());
     const handleChat = () => setUnreadChat(getTotalUnreadChatCount());
 

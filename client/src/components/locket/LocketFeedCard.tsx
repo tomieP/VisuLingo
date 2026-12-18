@@ -9,6 +9,7 @@ import { speakWord } from '@/utils/speech';
 import { saveWord, isWordSaved, getLocalDateString } from '@/utils/storage';
 import { getAuthoritativeDateString, getAuthoritativeYesterdayString } from '@/utils/authoritativeTime';
 import { resolveStickerOverlaps } from '@/utils/stickerLayout';
+import { getCurrentUser } from '@/services/authService';
 
 interface LocketFeedCardProps {
   moment: MomentPost;
@@ -85,9 +86,7 @@ export function LocketFeedCard({ moment, onAuthorClick, onOpenChatWithFriend }: 
         >
           <img
             src={
-            (moment.author.name === 'Bạn (Me)' ||
-             moment.author.name === (localStorage.getItem('visulingo_display_name') || 'Bạn (Me)') ||
-             moment.author.name.toLowerCase().includes('bạn'))
+            (moment.userId && moment.userId === getCurrentUser()?.id)
               ? (localStorage.getItem('visulingo_avatar') || moment.author.avatar)
               : moment.author.avatar
           }

@@ -4,6 +4,7 @@ import { TagThemeId, getActiveTagThemeId } from './tagThemes';
 import { recordDailyStreak, getLocalDateString } from './storage';
 import { getAuthoritativeNow } from './authoritativeTime';
 import { addNotification } from './notifications';
+import { getCurrentUser } from '@/services/authService';
 
 export function getUserAvatar(): string {
   return (
@@ -308,16 +309,14 @@ export function getMoments(): MomentPost[] {
       }
 
       const currentMyAvatar = getUserAvatar();
-      const currentDisplayName = localStorage.getItem('visulingo_display_name') || 'Bạn (Me)';
-      const isMine =
-        item.author.name === 'Bạn (Me)' ||
-        item.author.name === currentDisplayName ||
-        item.author.name.toLowerCase().includes('bạn');
+      const isMine = !!item.userId && item.userId === getCurrentUser()?.id;
 
       if (isMine && item.author.avatar !== currentMyAvatar) {
         item.author.avatar = currentMyAvatar;
         modified = true;
       }
+      const ownName = getCurrentUser()?.firstName;
+      if (isMine && ownName && item.author.name !== ownName) { item.author.name=ownName;modified=true; }
 
       if (!item.tagThemeId) {
         item.tagThemeId = (item.vocabTags?.[0]?.themeId as TagThemeId) || 'classic';

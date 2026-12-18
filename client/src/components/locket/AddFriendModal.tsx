@@ -198,8 +198,8 @@ export function AddFriendModal({ isOpen, onClose, onFriendAdded }: AddFriendModa
       id: `friend-${u.id}`,
       name: u.displayName || cleanHandle,
       username: `@${cleanHandle}`,
-      avatar: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(cleanHandle)}`,
-      bio: 'Snapper chính thức trên VisuLingo 🌟',
+      avatar: u.avatarUrl || `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(cleanHandle)}`,
+      bio: u.bio || '',
       badge: 'Snapper 🎓',
       streak: 1,
       totalWords: 0,
@@ -506,7 +506,7 @@ export function AddFriendModal({ isOpen, onClose, onFriendAdded }: AddFriendModa
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <img
-                            src={`https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(cleanHandle)}`}
+                            src={u.avatarUrl || `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(cleanHandle)}`}
                             alt={u.displayName || displayTag}
                             className="w-9 h-9 rounded-full bg-slate-800 p-0.5 border border-amber-400/40 shrink-0"
                           />

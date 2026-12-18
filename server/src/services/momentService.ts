@@ -117,12 +117,17 @@ export async function listMoments(limit = 60, offset = 0): Promise<MomentRecord[
       }
     }
 
+    const authorIds = [...new Set(rows.map((r) => r.user_id).filter(Boolean))];
+    const profiles = authorIds.length ? await query<{id:string;display_name:string|null;avatar_url:string|null}>(
+      'SELECT id, display_name, avatar_url FROM users WHERE id = ANY($1::uuid[])', [authorIds],
+    ) : [];
+    const authors = new Map(profiles.map((p) => [p.id,p]));
     dbMoments = rows.map((r) => ({
       id: r.id,
       userId: r.user_id,
       author: {
-        name: r.author_name || 'Snapper',
-        avatar: r.author_avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80',
+        name: authors.get(r.user_id)?.display_name || r.author_name || 'Snapper',
+        avatar: (authors.has(r.user_id) ? authors.get(r.user_id)?.avatar_url : r.author_avatar) || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80',
         badge: r.author_badge || 'Hôm nay 🔥',
       },
       caption: r.caption || '',

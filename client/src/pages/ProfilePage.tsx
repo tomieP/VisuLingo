@@ -20,7 +20,8 @@ import {
 } from 'lucide-react';
 import { VisuLingoLogo } from '@/components/common/VisuLingoLogo';
 import { LocketBottomBar } from '@/components/locket/LocketBottomBar';
-import { getCurrentUser, getUserUsername, setUserUsername } from '@/services/authService';
+import { getCurrentUser, getUserUsername, saveProfile, syncProfileFromApi } from '@/services/authService';
+import { prepareAvatar } from '@/utils/avatarUpload';
 import { getSavedWords, getUserStreak, getLocalDateString } from '@/utils/storage';
 import { getAuthoritativeDate } from '@/utils/authoritativeTime';
 import { getMoments, MomentPost, deleteMoment, isFakeMoment, isAuthorCurrentUser, syncCloudMoments } from '@/utils/moments';
@@ -68,6 +69,9 @@ function ProfilePage() {
   const [editDisplayName, setEditDisplayName] = useState('');
   const [editTag, setEditTag] = useState('');
   const [editBio, setEditBio] = useState('');
+  const [profileError, setProfileError] = useState('');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const profileSaving = useRef(false);
 
   const [userAvatar, setUserAvatar] = useState<string>(
     localStorage.getItem('visulingo_avatar') ||
@@ -76,6 +80,15 @@ function ProfilePage() {
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    void syncProfileFromApi().catch(() => {});
+    const handleProfileChange = () => {
+      const user = getCurrentUser();
+      if (!user) return;
+      setDisplayName(user.firstName || 'Bạn');
+      setCurrentTag(getUserUsername());
+      setBio(user.bio || '');
+    };
+    window.addEventListener('visulingo_profile_changed',handleProfileChange);
     // 1. Tự động đồng bộ khoảnh khắc từ máy chủ Cloud PostgreSQL Neon
     syncCloudMoments().then((cloudMoments) => {
       if (cloudMoments && cloudMoments.length > 0) {
@@ -112,6 +125,7 @@ function ProfilePage() {
     window.addEventListener('visulingo_tag_theme_changed', handleThemeChange);
     window.addEventListener('visulingo_streak_changed', handleStreakChange);
     return () => {
+      window.removeEventListener('visulingo_profile_changed',handleProfileChange);
       window.removeEventListener('visulingo_avatar_changed', handleAvatarChange);
       window.removeEventListener('visulingo_moments_changed', handleMomentsChange);
       window.removeEventListener('visulingo_badges_changed', handleBadgesChange);
@@ -124,19 +138,14 @@ function ProfilePage() {
     };
   }, []);
 
-  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const url = event.target?.result as string;
-        setUserAvatar(url);
-        localStorage.setItem('visulingo_avatar', url);
-        window.dispatchEvent(new Event('visulingo_avatar_changed'));
-        window.dispatchEvent(new Event('visulingo_moments_changed'));
-      };
-      reader.readAsDataURL(file);
-    }
+    e.target.value='';
+    if (!file || profileSaving.current) return;
+    profileSaving.current=true;setIsSavingProfile(true);setProfileError('');
+    try { await saveProfile({avatarUrl:await prepareAvatar(file)}); }
+    catch(err: any) { setProfileError(err.response?.data?.message || err.message || 'Chưa lưu được ảnh đại diện.'); }
+    finally { profileSaving.current=false;setIsSavingProfile(false); }
   };
 
   const myMoments = moments.filter(
@@ -242,6 +251,8 @@ function ProfilePage() {
 
       {/* 2. Main Mobile Container */}
       <main className="max-w-md mx-auto px-3.5 py-4 flex-1 w-full space-y-4">
+        {profileError && <p role="alert" className="text-sm text-rose-300">{profileError}</p>}
+        {isSavingProfile && <p role="status" className="text-xs text-amber-300">Đang lưu hồ sơ…</p>}
         {/* ========================================================
             HERO PROFILE CARD (MOBILE-OPTIMIZED)
         ======================================================== */}
@@ -810,6 +821,7 @@ function ProfilePage() {
               </div>
             </div>
 
+            {profileError && <p role="alert" className="text-xs text-rose-300">{profileError}</p>}
             <div className="flex items-center gap-2 pt-2 border-t border-white/10">
               <button
                 type="button"
@@ -820,20 +832,16 @@ function ProfilePage() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (editDisplayName.trim()) {
-                    setDisplayName(editDisplayName.trim());
-                    localStorage.setItem('visulingo_display_name', editDisplayName.trim());
-                  }
-                  if (editTag.trim()) {
-                    const saved = setUserUsername(editTag);
-                    setCurrentTag(saved);
-                  }
-                  if (editBio.trim()) {
-                    setBio(editBio.trim());
-                    localStorage.setItem('visulingo_bio', editBio.trim());
-                  }
-                  setIsEditingProfile(false);
+                disabled={isSavingProfile}
+                onClick={async () => {
+                  if(profileSaving.current) return;
+                  profileSaving.current=true;setIsSavingProfile(true);setProfileError('');
+                  try {
+                    await saveProfile({displayName:editDisplayName.trim(),bio:editBio.trim(),
+                      ...(editTag.trim()!==getUserUsername() ? {username:editTag.trim()} : {})});
+                    setIsEditingProfile(false);
+                  } catch(err: any) { setProfileError(err.response?.data?.message || err.message || 'Chưa lưu được hồ sơ.'); }
+                  finally { profileSaving.current=false;setIsSavingProfile(false); }
                 }}
                 className="flex-1 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black cursor-pointer shadow-md shadow-amber-400/20 active:scale-98 transition-all"
               >

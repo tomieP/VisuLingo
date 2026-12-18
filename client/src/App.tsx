@@ -1,8 +1,9 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { lazy, Suspense, useEffect, useState } from 'react';
-import { getCurrentUser } from '@/services/authService';
+import { getCurrentUser, syncProfileFromApi } from '@/services/authService';
 import { fetchServerTime } from '@/utils/authoritativeTime';
 import { syncStreakWithServer } from '@/utils/storage';
+import { syncFriendProfilesFromApi } from '@/utils/friends';
 
 // Lazy load pages for better performance
 const HomePage = lazy(() => import('@/pages/HomePage'));
@@ -64,6 +65,24 @@ function AdminRoute({ children }: { children: React.ReactNode }) {
 }
 
 function App() {
+  useEffect(() => {
+    let lastUserId=getCurrentUser()?.id;
+    const refresh=()=>{
+      if(document.visibilityState==='hidden' || !getCurrentUser())return;
+      void syncProfileFromApi().catch(()=>{});
+      void syncFriendProfilesFromApi().catch(()=>{});
+    };
+    const authChanged=()=>{
+      const id=getCurrentUser()?.id;
+      if(id!==lastUserId){lastUserId=id;refresh();}
+    };
+    refresh();
+    const timer=window.setInterval(refresh,30000);
+    window.addEventListener('focus',refresh);
+    window.addEventListener('visulingo_auth_changed',authChanged);
+    document.addEventListener('visibilitychange',refresh);
+    return ()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('visulingo_auth_changed',authChanged);document.removeEventListener('visibilitychange',refresh);};
+  },[]);
   useEffect(() => {
     // Initial NTP server time calibration & streak sync
     fetchServerTime().catch(() => {});

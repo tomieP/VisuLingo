@@ -1,4 +1,23 @@
 import api from './api';
+import type { MomentPost } from '@/utils/moments';
+
+export async function fetchModerationMoments(): Promise<MomentPost[]> {
+  const moments: MomentPost[] = [];
+  const seen = new Set<string>();
+  const limit = 50;
+  for (let offset = 0; ; offset += limit) {
+    const response = await api.get<{ moments: MomentPost[] }>('/moments', { params: { limit, offset } });
+    const batch = response.data?.moments;
+    if (!Array.isArray(batch)) throw new Error('Dữ liệu Snap không hợp lệ.');
+    const fresh = batch.filter((moment) => !seen.has(moment.id));
+    if (batch.length && !fresh.length) throw new Error('Không thể tải tiếp danh sách Snap.');
+    for (const moment of fresh) {
+      seen.add(moment.id);
+      moments.push(moment);
+    }
+    if (batch.length < limit) return moments;
+  }
+}
 
 export interface AdminUser {
   id: string;

@@ -43,11 +43,12 @@ import {
   deleteBadge,
 } from '@/utils/badges';
 import { VisuLingoLogo } from '@/components/common/VisuLingoLogo';
-import { getMoments, MomentPost, deleteMoment } from '@/utils/moments';
+import { MomentPost, deleteMoment } from '@/utils/moments';
 import { speakWord } from '@/utils/speech';
 import { logoutUser, getCurrentUser } from '@/services/authService';
 import {
   fetchAdminStats,
+  fetchModerationMoments,
   fetchAdminUsers,
   updateAdminUser,
   deleteAdminUser,
@@ -85,6 +86,9 @@ function AdminPage() {
   const [vocabList, setVocabList] = useState<AdminVocab[]>([]);
   const [settings, setSettings] = useState<AdminSetting[]>([]);
   const [moments, setMoments] = useState<MomentPost[]>([]);
+  const [isLoadingMoments, setIsLoadingMoments] = useState(true);
+  const [momentsError, setMomentsError] = useState<string | null>(null);
+  const isLoadingMomentsRef = useRef(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingSetting, setIsSavingSetting] = useState(false);
 
@@ -127,7 +131,6 @@ function AdminPage() {
       return;
     }
     loadAllData();
-    setMoments(getMoments());
     setChallenges(getChallenges());
     setBadges(getBadges());
 
@@ -146,6 +149,21 @@ function AdminPage() {
     return null;
   }
 
+  const loadModerationMoments = async () => {
+    if (isLoadingMomentsRef.current) return;
+    isLoadingMomentsRef.current = true;
+    setIsLoadingMoments(true);
+    setMomentsError(null);
+    try {
+      setMoments(await fetchModerationMoments());
+    } catch {
+      setMomentsError('Không tải được Snap từ máy chủ. Vui lòng thử lại.');
+    } finally {
+      setIsLoadingMoments(false);
+      isLoadingMomentsRef.current = false;
+    }
+  };
+
   const loadAllData = async () => {
     if (isFetchingRef.current) return;
     isFetchingRef.current = true;
@@ -157,6 +175,7 @@ function AdminPage() {
         fetchAdminUsers({ limit: 100 }).catch(() => null),
         fetchAdminVocabulary({ limit: 100 }).catch(() => ({ vocabulary: [], total: 0, page: 1, totalPages: 1 })),
         fetchAdminSettings().catch(() => []),
+        loadModerationMoments(),
       ]);
 
       // Kết hợp dữ liệu tài khoản thực tế từ PostgreSQL
@@ -282,7 +301,7 @@ function AdminPage() {
 
   const handleDeleteSnap = (snapId: string) => {
     deleteMoment(snapId);
-    setMoments(getMoments());
+    setMoments((current) => current.filter((moment) => moment.id !== snapId));
     showToast('Đã xóa bài Snap khỏi hệ thống');
   };
 
@@ -946,11 +965,21 @@ function AdminPage() {
                 </p>
               </div>
               <span className="text-xs font-bold text-slate-400">
-                Hiển thị {moments.length} bài đăng
+                {isLoadingMoments ? 'Đang tải bài đăng…' : momentsError && moments.length === 0 ? 'Chưa tải được danh sách' : `Hiển thị ${moments.length} bài đăng`}
               </span>
             </div>
 
-            {moments.length === 0 ? (
+            {momentsError && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-rose-500/10 border border-rose-400/30 text-sm text-rose-200">
+                <span>{momentsError}{moments.length > 0 ? ' Đang giữ danh sách đã tải trước đó.' : ''}</span>
+                <button type="button" onClick={loadModerationMoments} disabled={isLoadingMoments}
+                  className="font-bold underline disabled:opacity-50">Thử tải lại Snaps</button>
+              </div>
+            )}
+
+            {isLoadingMoments && moments.length === 0 ? (
+              <div role="status" className="p-12 text-center text-slate-400">Đang tải Snap từ máy chủ…</div>
+            ) : momentsError && moments.length === 0 ? null : moments.length === 0 ? (
               <div className="p-12 text-center text-slate-400 border border-dashed border-white/10 rounded-2xl space-y-2">
                 <Image className="w-8 h-8 mx-auto text-slate-600" />
                 <p className="text-sm font-semibold">Chưa có bài Snap công khai nào</p>
